@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow
+[Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+### Added
+
+- House weather card (`custom:house-weather-card`): weather now at home with
+  feels like, chance of rain, wind, today's high and low, and an hour strip
+  for the next 14 hours.
+- One block per child for the weather at their school during school hours
+  (default 7:00–16:00, per child `from`/`to`): picture tiles for hat, scarf,
+  gloves, winter coat or jacket, T-shirt, umbrella or rain jacket and
+  sunscreen, a sentence in kids' language and the reason for the parents.
+- Days without school from your own sensor (`free_day_entity`,
+  `free_day_state`) or Saturday and Sunday: one family block from the weather
+  at home (default 9:00–19:00).
+- Hourly forecasts through `weather/subscribe_forecast`, daily forecast as a
+  fallback; wind chill when the forecast has no apparent temperature; °F, mph
+  and inches.
+- After school the morning's advice stays until midnight, also across a
+  reload.
+- Adjustable `thresholds`, visual editor with one group per child, English and
+  German.

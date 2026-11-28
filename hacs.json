@@ -1,0 +1,6 @@
+{
+  "name": "House Weather Card",
+  "filename": "house-weather-card.js",
+  "homeassistant": "2024.12.0",
+  "render_readme": true
+}
