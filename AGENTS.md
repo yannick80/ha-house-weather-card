@@ -48,12 +48,13 @@ README.md, CHANGELOG.md, LICENSE
 - Logic works in °C, km/h and mm; display stays in the entity's units.
   Thresholds compare the feels-like temperature (apparent temperature, else
   wind chill).
-- Only hours inside the window and not yet over count. After the window the
-  fullest advice of the day comes from the cache (memory + localStorage, keys
-  of other days are removed). The day changes at midnight, nothing else.
+- Only hours inside the window and not yet over count. Once the window is
+  over, the block shows the advice for now (`NOW_HOURS` from the current
+  hour), with "now" instead of the hours. The day changes at midnight,
+  nothing else. No cache.
 - All logic (`model`, `advise`, `sentence`, `hourOf`, `isFreeDay`,
   `wantedForecasts`, …) is DOM-free and exported through the test hook.
-- No silent empty card: missing entity, loading and "over for today" are
+- No silent empty card: missing entity, loading and "no forecast" are
   shown as text.
 - Editor: load `ha-form` via `loadCardHelpers()` before use; kids are
   expandable groups `kid0…`; it drops empty values and defaults.

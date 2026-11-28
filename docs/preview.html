@@ -4,7 +4,7 @@
      weather/subscribe_forecast). Not Home Assistant itself. The clock is fixed
      to a Friday, 7:05.
 
-     Parameters:  ?lang=en|de
+     Parameters:  ?lang=en|de  &time=HH:MM (default 07:05)
 
      Regenerate the images from the repo root:  sh docs/render-previews.sh -->
 <html>
@@ -50,7 +50,8 @@
   });
 
   // Friday, 27 November 2026, 7:05
-  const NOW = new Date(2026, 10, 27, 7, 5).getTime();
+  const tm = /^(\d{1,2}):(\d{2})$/.exec(new URLSearchParams(location.search).get("time") || "");
+  const NOW = new Date(2026, 10, 27, tm ? +tm[1] : 7, tm ? +tm[2] : 5).getTime();
   Date.now = () => NOW;
   await import("../dist/house-weather-card.js");
 
@@ -97,9 +98,11 @@
     });
     const daily = (rows) => [{ datetime: new Date(2026, 10, 27).toISOString(), temperature: Math.max(...rows.map((r) => r.temperature)),
       templow: Math.min(...rows.map((r) => r.temperature)) - 2, condition: rows[0].condition }];
+    // school forecasts end at 16:00; later hours come from home
+    const pad = (rows) => (rows ? rows.concat(data.home.slice(rows.length)) : data.home);
     const forecasts = {
       "weather.home|hourly": data.home, "weather.home|daily": daily(data.home),
-      "weather.school_a|hourly": data.a || data.home, "weather.school_b|hourly": data.b || data.home,
+      "weather.school_a|hourly": pad(data.a), "weather.school_b|hourly": pad(data.b),
     };
     return {
       locale: { language: lang }, language: lang,

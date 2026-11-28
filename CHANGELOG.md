@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- After school (and after the family window) the block no longer says
+  "Over for today" but shows the advice for now: this hour and the next two,
+  with "now" next to the place. The hour strip marks these hours. The
+  morning's advice is no longer kept in localStorage.
+
 ## 0.1.0 - 2026-11-28
 
 ### Added

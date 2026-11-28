@@ -39,7 +39,7 @@ On weekends and holidays the card shows one block for the whole family instead, 
 | **One block per child** | Name, school location and hours, a sentence like *Cold and wet – hat and scarf on, take an umbrella!*, the tiles, and the reason: *Way to school 1° (feels like −2°) · max. 5° · rain 90 % at 10 AM* |
 | **No school** | Badge *No school* and one *Family* block from the weather at home, 9 am to 7 pm |
 
-The day changes at midnight. Once school has started, only the rest of the school day counts. After school the morning's advice stays until midnight.
+The day changes at midnight. Once school has started, only the rest of the school day counts. After school (or after the family window) the block shows the advice for **now**: this hour and the next two, marked *now* next to the place.
 
 Tap the weather or a child's block to open the forecast of that place.
 
@@ -111,7 +111,7 @@ The card takes every forecast hour between the start and the end of school (defa
 | Rain jacket | instead of the umbrella when the wind reaches 40 km/h |
 | Sunscreen | sunny, dry and 25 °C or more |
 
-Rain after school does not ask for an umbrella. All thresholds can be changed under `thresholds` (in °C, %, mm and km/h, also when Home Assistant shows °F or mph).
+During school hours, rain after school does not ask for an umbrella; once school is over, the next three hours count. All thresholds can be changed under `thresholds` (in °C, %, mm and km/h, also when Home Assistant shows °F or mph).
 
 ## Options
 
@@ -161,8 +161,6 @@ thresholds:
 ## Troubleshooting & FAQ
 
 **The block says *Loading forecast …* forever.** The weather entity offers no forecast the card can subscribe to. Check under **Developer tools** > **Actions** with `weather.get_forecasts` and `type: hourly` (or `daily`) that the entity returns a forecast.
-
-**The block says *Over for today.*** School is over and the card has not seen this day's forecast before (for example after a reload in the afternoon). The advice comes back after midnight.
 
 **There is never a chance of rain, only amounts.** Some integrations (Met.no, for example) have no precipitation probability. The card then uses the amount per hour and the condition.
 
