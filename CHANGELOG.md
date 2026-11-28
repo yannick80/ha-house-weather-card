@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.1.0 - 2026-11-28
+
 ### Added
 
 - House weather card (`custom:house-weather-card`): weather now at home with
