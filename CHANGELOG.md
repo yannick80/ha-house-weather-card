@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.2.0 - 2026-11-28
+
 ### Changed
 
 - After school (and after the family window) the block no longer says
