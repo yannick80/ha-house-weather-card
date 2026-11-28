@@ -49,7 +49,8 @@ const HOUR = 3600000;
 const STRIP_SLOTS = 7;
 const STRIP_STEP = 2;
 const MAX_KIDS = 6;
-const CACHE_PREFIX = "house-weather-card:";
+// After the window: advice for this hour and the next ones
+const NOW_HOURS = 3;
 
 const COND_ICON = {
   "clear-night": "mdi:weather-night",
@@ -113,7 +114,7 @@ const STRINGS = {
     span: "{a}–{b} Uhr",
     loading: "Vorhersage wird geladen …",
     no_forecast: "Keine Vorhersage für diese Zeit.",
-    over: "Für heute vorbei.",
+    now_where: "jetzt",
     missing: "Wetter-Entität nicht gefunden: {e}",
     pick_entity: "Wähle in den Optionen eine Wetter-Entität (weather.*).",
     tiles: {
@@ -194,7 +195,7 @@ const STRINGS = {
     span: "{a}–{b}",
     loading: "Loading forecast …",
     no_forecast: "No forecast for this time.",
-    over: "Over for today.",
+    now_where: "now",
     missing: "Weather entity not found: {e}",
     pick_entity: "Pick a weather entity (weather.*) in the options.",
     tiles: {
@@ -710,9 +711,19 @@ function strip(hourly, now, win, lang) {
   return out;
 }
 
-// cache: { get(key), set(key, value) } – keeps the fullest advice of the day
-function adviceBlock(hass, config, forecasts, now, t, lang, cache, spec) {
-  const block = { entity: spec.entity, name: spec.name, where: spec.where, tiles: [], say: "", why: [], note: "" };
+// The hours that count: the window, or – once it is over – the next NOW_HOURS from now
+function adviceWindow(now, spec) {
+  const from = at(now, spec.from);
+  const to = at(now, spec.to);
+  if (now < to) return { from, to, over: false };
+  const start = new Date(now);
+  start.setMinutes(0, 0, 0);
+  return { from: start.getTime(), to: start.getTime() + NOW_HOURS * HOUR, over: true };
+}
+
+function adviceBlock(hass, config, forecasts, now, t, lang, spec) {
+  const win = adviceWindow(now, spec);
+  const block = { entity: spec.entity, name: spec.name, where: win.over ? spec.whereNow : spec.where, tiles: [], say: "", why: [], note: "" };
   const st = hass.states && hass.states[spec.entity];
   if (!st) {
     block.note = fmt(t.missing, { e: spec.entity });
@@ -720,9 +731,8 @@ function adviceBlock(hass, config, forecasts, now, t, lang, cache, spec) {
   }
   const u = unitsOf(hass, spec.entity);
   const th = thresholdsOf(config);
-  const from = at(now, spec.from);
-  const to = at(now, spec.to);
-  const key = `${spec.entity}|${dayKey(now)}|${spec.from}|${spec.to}|${langOf(hass)}`;
+  const from = win.from;
+  const to = win.to;
   const hourlyRaw = forecasts[`${spec.entity}|hourly`];
   const dailyRaw = forecasts[`${spec.entity}|daily`];
   let hours;
@@ -730,38 +740,29 @@ function adviceBlock(hass, config, forecasts, now, t, lang, cache, spec) {
     hours = hoursOf(hourlyRaw, u).filter((h) => h.t + HOUR > from && h.t < to && h.t + HOUR > now);
   } else if (dailyRaw) {
     const day = hoursOf(dailyRaw, u).filter((d) => sameDay(d.t, now))[0];
-    hours = now < to && day ? dailyAsHours(day, Math.max(from, now), u.temp) : [];
+    hours = day ? dailyAsHours(day, Math.max(from, now), u.temp) : [];
   }
   if (hours === undefined) {
-    const cached = cache && cache.get(key);
-    if (cached) return { ...block, ...cached };
     block.note = t.loading;
     return block;
   }
   if (!hours.length) {
-    const cached = cache && cache.get(key);
-    if (cached) return { ...block, ...cached };
-    block.note = now >= to ? t.over : t.no_forecast;
+    block.note = t.no_forecast;
     return block;
   }
   const a = advise(hours, th);
   // until an hour after the start it is still the way there
-  const label = now > from + HOUR ? t.now : spec.kid ? t.way : t.morning;
-  const result = {
+  const label = win.over || now > from + HOUR ? t.now : spec.kid ? t.way : t.morning;
+  return {
+    ...block,
     tiles: a.tiles.map((k) => ({ key: k, label: t.tiles[k], icon: TILES[k][0], cls: TILES[k][1] })),
     say: sentence(a, t),
     why: reason(a, hours[0], label, t, lang, u),
-    n: hours.length,
   };
-  if (cache) {
-    const old = cache.get(key);
-    if (!old || !(old.n > result.n)) cache.set(key, result);
-  }
-  return { ...block, ...result };
 }
 
 // Everything the card shows, independent of the DOM
-function model(hass, config, forecasts, now, cache) {
+function model(hass, config, forecasts, now) {
   const t = strings(hass);
   const lang = langOf(hass);
   if (!config.weather_entity) return { hint: t.pick_entity };
@@ -775,16 +776,16 @@ function model(hass, config, forecasts, now, cache) {
   const span = (a, b) => (lang.indexOf("de") === 0 ? fmt(t.span, { a: clock(a, lang), b: clock(b, lang) }) : `${clock(a, lang)}–${clock(b, lang)}`);
 
   const nb = nowBlock(hass, config, forecasts, now, t, lang);
-  const win = familyMode ? [at(now, famFrom), at(now, famTo)] : [at(now, schoolFrom), at(now, schoolTo)];
   const homeLoc = config.location || t.home;
 
   let blocks;
   if (familyMode) {
     blocks = [
-      adviceBlock(hass, config, forecasts, now, t, lang, cache, {
+      adviceBlock(hass, config, forecasts, now, t, lang, {
         entity: config.weather_entity,
         name: t.family,
         where: `${homeLoc} · ${span(famFrom, famTo)}`,
+        whereNow: `${homeLoc} · ${t.now_where}`,
         from: famFrom,
         to: famTo,
         kid: false,
@@ -796,10 +797,11 @@ function model(hass, config, forecasts, now, cache) {
       const from = parseTime(k.from, schoolFrom);
       const to = parseTime(k.to, schoolTo);
       const loc = k.location || (k.weather_entity ? friendlyName(hass, entity) : homeLoc);
-      return adviceBlock(hass, config, forecasts, now, t, lang, cache, {
+      return adviceBlock(hass, config, forecasts, now, t, lang, {
         entity,
         name: k.name || "",
         where: `${loc} · ${span(from, to)}`,
+        whereNow: `${loc} · ${t.now_where}`,
         from,
         to,
         kid: true,
@@ -807,6 +809,9 @@ function model(hass, config, forecasts, now, cache) {
     });
   }
 
+  const first = familyMode ? { from: famFrom, to: famTo } : { from: parseTime(kids[0].from, schoolFrom), to: parseTime(kids[0].to, schoolTo) };
+  const w = adviceWindow(now, first);
+  const win = [w.from, w.to];
   const out = {
     title: config.title || "",
     now: nb,
@@ -820,43 +825,6 @@ function model(hass, config, forecasts, now, cache) {
     delete out.now.hourly;
   }
   return out;
-}
-
-// localStorage-backed cache so the morning's advice survives a reload
-function makeCache() {
-  const mem = {};
-  let store;
-  try {
-    store = window.localStorage;
-  } catch (e) {
-    store = undefined;
-  }
-  return {
-    get(key) {
-      if (mem[key]) return mem[key];
-      try {
-        const v = store && store.getItem(CACHE_PREFIX + key);
-        if (v) mem[key] = JSON.parse(v);
-      } catch (e) {
-        /* ignore */
-      }
-      return mem[key];
-    },
-    set(key, value) {
-      mem[key] = value;
-      try {
-        if (!store) return;
-        const day = key.split("|")[1];
-        for (let i = store.length - 1; i >= 0; i--) {
-          const k = store.key(i);
-          if (k && k.indexOf(CACHE_PREFIX) === 0 && k.split("|")[1] !== day) store.removeItem(k);
-        }
-        store.setItem(CACHE_PREFIX + key, JSON.stringify(value));
-      } catch (e) {
-        /* ignore */
-      }
-    },
-  };
 }
 
 // ------------------------------------------------------------ DOM helpers
@@ -961,7 +929,6 @@ class HouseWeatherCard extends HTMLElement {
     this._forecasts = {};
     this._subs = [];
     this._subKey = "";
-    this._cache = makeCache();
   }
 
   setConfig(config) {
@@ -1081,7 +1048,7 @@ class HouseWeatherCard extends HTMLElement {
   }
 
   _update() {
-    const data = model(this._hass, this._config, this._forecasts, Date.now(), this._cache);
+    const data = model(this._hass, this._config, this._forecasts, Date.now());
     const dark = !!(this._hass && this._hass.themes && this._hass.themes.darkMode);
     const sig = JSON.stringify([data, dark]);
     if (sig === this._signature) return;

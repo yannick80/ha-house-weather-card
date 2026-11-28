@@ -288,14 +288,9 @@ function fc(overrides = {}) {
   };
 }
 
-function memCache() {
-  const m = {};
-  return { get: (k) => m[k], set: (k, v) => (m[k] = v), m };
-}
-
 test("school day: weather now, strip, one block per kid with the 7–16 window", () => {
   const { model } = loadCard().module.exports;
-  const d = plain(model(mkHass(), CONFIG, fc(), NOW, memCache()));
+  const d = plain(model(mkHass(), CONFIG, fc(), NOW));
   assert.equal(d.now.temp, "3°");
   assert.equal(d.now.cond, "Regen");
   assert.equal(d.now.meta, "gefühlt 0° · Regen 60 % · Wind 18 km/h");
@@ -325,16 +320,16 @@ test("school day: weather now, strip, one block per kid with the 7–16 window",
 
 test("rain after school does not ask for an umbrella", () => {
   const { model } = loadCard().module.exports;
-  const d = plain(model(mkHass(), { weather_entity: "weather.home", kids: [{ name: "Lena" }] }, fc({ "weather.home|hourly": MILD_DRY() }), NOW, memCache()));
+  const d = plain(model(mkHass(), { weather_entity: "weather.home", kids: [{ name: "Lena" }] }, fc({ "weather.home|hourly": MILD_DRY() }), NOW));
   const lena = d.blocks[0];
   assert.equal(lena.where, "Zuhause · 7–16 Uhr");
   assert.deepEqual(lena.tiles.map((t) => t.key), ["jacket", "tshirt"]);
   assert.match(lena.why.map((p) => p.text).join(""), /trocken$/);
   // with school until 18:00 the rain at 17:00 counts
-  const late = plain(model(mkHass(), { weather_entity: "weather.home", school_to: "18:00", kids: [{ name: "Lena" }] }, fc({ "weather.home|hourly": MILD_DRY() }), NOW, memCache()));
+  const late = plain(model(mkHass(), { weather_entity: "weather.home", school_to: "18:00", kids: [{ name: "Lena" }] }, fc({ "weather.home|hourly": MILD_DRY() }), NOW));
   assert.ok(late.blocks[0].tiles.some((t) => t.key === "umbrella"));
   // and so does a per-kid time
-  const kid = plain(model(mkHass(), { weather_entity: "weather.home", kids: [{ name: "Lena", to: "18:00" }] }, fc({ "weather.home|hourly": MILD_DRY() }), NOW, memCache()));
+  const kid = plain(model(mkHass(), { weather_entity: "weather.home", kids: [{ name: "Lena", to: "18:00" }] }, fc({ "weather.home|hourly": MILD_DRY() }), NOW));
   assert.match(kid.blocks[0].where, /7–18 Uhr/);
   assert.ok(kid.blocks[0].tiles.some((t) => t.key === "umbrella"));
 });
@@ -343,7 +338,7 @@ test("free day: one family block from the weather at home, 9–19", () => {
   const { model } = loadCard().module.exports;
   const hass = mkHass();
   hass.states["binary_sensor.schulfrei"].state = "on";
-  const d = plain(model(hass, CONFIG, fc(), NOW, memCache()));
+  const d = plain(model(hass, CONFIG, fc(), NOW));
   assert.equal(d.section, "Was ziehen wir heute an?");
   assert.equal(d.badge, "Schulfrei");
   assert.equal(d.blocks.length, 1);
@@ -353,50 +348,62 @@ test("free day: one family block from the weather at home, 9–19", () => {
   assert.match(d.blocks[0].why.map((p) => p.text).join(""), /^Morgens /);
   assert.deepEqual(d.strip.map((s) => s.in), [false, false, true, true, true, true, true]);
   // Saturday without a sensor is free too
-  const sat = plain(model(mkHass(), { weather_entity: "weather.home", kids: CONFIG.kids }, fc(), SAT(8), memCache()));
+  const sat = plain(model(mkHass(), { weather_entity: "weather.home", kids: CONFIG.kids }, fc(), SAT(8)));
   assert.equal(sat.badge, "Schulfrei");
   // No kids configured: the family block every day, without the badge
-  const none = plain(model(mkHass(), { weather_entity: "weather.home" }, fc(), NOW, memCache()));
+  const none = plain(model(mkHass(), { weather_entity: "weather.home" }, fc(), NOW));
   assert.equal(none.blocks[0].name, "Familie");
   assert.equal(none.badge, "");
 });
 
-test("during and after school: remaining hours, then the morning's advice", () => {
+test("during school: remaining hours; after school: the next three hours from now", () => {
   const { model } = loadCard().module.exports;
   const cfg = { weather_entity: "weather.home", kids: [{ name: "Lena" }] };
-  const cache = memCache();
-  const morning = plain(model(mkHass(), cfg, fc(), NOW, cache));
+  const text = (blk) => blk.why.map((p) => p.text).join("");
   // just after 7 it is still the way to school
-  assert.match(plain(model(mkHass(), cfg, fc(), FRI(7, 40), memCache())).blocks[0].why.map((p) => p.text).join(""), /^Schulweg /);
+  assert.match(text(plain(model(mkHass(), cfg, fc(), FRI(7, 40))).blocks[0]), /^Schulweg /);
   // at noon the forecast starts at 12:00 – only the rest of the school day counts
   const noonFc = fc({ "weather.home|hourly": COLD_WET().slice(6) });
-  const noon = plain(model(mkHass(), cfg, noonFc, FRI(12, 10), cache));
-  assert.match(noon.blocks[0].why.map((p) => p.text).join(""), /^Jetzt /);
-  // after school there are no school hours left: the fuller morning advice stays
+  const noon = plain(model(mkHass(), cfg, noonFc, FRI(12, 10)));
+  assert.match(text(noon.blocks[0]), /^Jetzt /);
+  assert.equal(noon.blocks[0].where, "Zuhause · 7–16 Uhr");
+  // after school: advice for now (this hour and the next two), never "over"
   const eveFc = fc({ "weather.home|hourly": COLD_WET().slice(12) });
-  const eve = plain(model(mkHass(), cfg, eveFc, FRI(18, 30), cache));
-  assert.deepEqual(eve.blocks[0].tiles, morning.blocks[0].tiles);
-  assert.equal(eve.blocks[0].say, morning.blocks[0].say);
-  // without a cache: a note instead of an empty block
-  const fresh = plain(model(mkHass(), cfg, eveFc, FRI(18, 30), memCache()));
-  assert.equal(fresh.blocks[0].note, "Für heute vorbei.");
-  assert.deepEqual(fresh.blocks[0].tiles, []);
-  // a new day starts at midnight with a new key
-  const next = plain(model(mkHass(), cfg, fc({ "weather.home|hourly": [] }), SAT(0, 5), cache));
-  assert.equal(next.blocks[0].name, "Familie");
+  const eve = plain(model(mkHass(), cfg, eveFc, FRI(18, 30)));
+  assert.equal(eve.blocks[0].note, "");
+  assert.equal(eve.blocks[0].where, "Zuhause · jetzt");
+  assert.deepEqual(eve.blocks[0].tiles.map((t) => t.key), ["beanie", "scarf", "gloves", "winter_jacket"]);
+  assert.equal(eve.blocks[0].say, "Sehr kalt – Mütze, Schal und Handschuhe an!");
+  assert.equal(text(eve.blocks[0]), "Jetzt 3° · trocken");
+  assert.deepEqual(eve.strip.map((s) => [s.label, s.in]), [["18", true], ["20", true]]);
+  // rain at 17:00 does not count for school, but right after school it does
+  const dry = fc({ "weather.home|hourly": MILD_DRY() });
+  assert.ok(!plain(model(mkHass(), cfg, dry, FRI(15, 10))).blocks[0].tiles.some((t) => t.key === "umbrella"));
+  const after = plain(model(mkHass(), cfg, dry, FRI(16, 30))).blocks[0];
+  assert.ok(after.tiles.some((t) => t.key === "umbrella"));
+  assert.equal(text(after), "Jetzt 20° · Regen 90 % um 18 Uhr");
+  // the family block does the same after 19:00
+  const hass = mkHass();
+  hass.states["binary_sensor.schulfrei"].state = "on";
+  const fam = plain(model(hass, CONFIG, eveFc, FRI(19, 30))).blocks[0];
+  assert.equal(fam.where, "Zuhause · jetzt");
+  assert.ok(fam.tiles.length);
+  // no forecast hours left at all: a note, not an empty block
+  const none = plain(model(mkHass(), cfg, fc({ "weather.home|hourly": COLD_WET().slice(0, 3) }), FRI(18, 30))).blocks[0];
+  assert.equal(none.note, "Keine Vorhersage für diese Zeit.");
 });
 
 test("loading, missing entities, no weather entity", () => {
   const { model } = loadCard().module.exports;
-  const loading = plain(model(mkHass(), CONFIG, {}, NOW, memCache()));
+  const loading = plain(model(mkHass(), CONFIG, {}, NOW));
   assert.equal(loading.blocks[0].note, "Vorhersage wird geladen …");
   assert.deepEqual(loading.strip, []);
   assert.equal(loading.now.temp, "3°");
-  const missing = plain(model(mkHass(), { weather_entity: "weather.home", kids: [{ name: "X", weather_entity: "weather.nope" }] }, fc(), NOW, memCache()));
+  const missing = plain(model(mkHass(), { weather_entity: "weather.home", kids: [{ name: "X", weather_entity: "weather.nope" }] }, fc(), NOW));
   assert.equal(missing.blocks[0].note, "Wetter-Entität nicht gefunden: weather.nope");
-  const noHome = plain(model(mkHass(), { weather_entity: "weather.gone" }, {}, NOW, memCache()));
+  const noHome = plain(model(mkHass(), { weather_entity: "weather.gone" }, {}, NOW));
   assert.equal(noHome.now.missing, "Wetter-Entität nicht gefunden: weather.gone");
-  assert.match(plain(model(mkHass(), {}, {}, NOW, memCache())).hint, /Wetter-Entität/);
+  assert.match(plain(model(mkHass(), {}, {}, NOW)).hint, /Wetter-Entität/);
 });
 
 test("precipitation amount when there is no probability, °F and English", () => {
@@ -406,7 +413,7 @@ test("precipitation amount when there is no probability, °F and English", () =>
   const rows = hourly(FRI(6), Array.from({ length: 12 }, (_, i) => [37 + i, undefined, i === 3 ? "rainy" : "cloudy", { precipitation: i === 3 ? 0.04 : 0 }]));
   rows.forEach((r) => delete r.precipitation_probability);
   hass.states["weather.home"].attributes.precipitation_unit = "in";
-  const d = plain(model(hass, { weather_entity: "weather.home", kids: [{ name: "Lena", location: "School" }] }, { "weather.home|hourly": rows }, NOW, memCache()));
+  const d = plain(model(hass, { weather_entity: "weather.home", kids: [{ name: "Lena", location: "School" }] }, { "weather.home|hourly": rows }, NOW));
   assert.equal(d.section, "What should I wear today?");
   assert.equal(d.blocks[0].where, "School · 7 am–4 pm");
   assert.ok(d.blocks[0].tiles.some((t) => t.key === "umbrella"), "1 mm counts as rain");
