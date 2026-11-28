@@ -1,0 +1,154 @@
+<!doctype html>
+<!-- Renders the README preview images: the real card from dist/ with mocked
+     ha-card / ha-icon and a mocked hass object (forecasts through a fake
+     weather/subscribe_forecast). Not Home Assistant itself. The clock is fixed
+     to a Friday, 7:05.
+
+     Parameters:  ?lang=en|de
+
+     Regenerate the images from the repo root:  sh docs/render-previews.sh -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; font-family: Roboto, -apple-system, "Segoe UI", sans-serif; display: flex; align-items: flex-start; }
+  .theme { flex: none; padding: 16px; align-self: stretch; }
+  .theme h3 { margin: 0 4px 8px; font-size: 13px; font-weight: 400; color: var(--secondary-text-color); }
+  .theme house-weather-card { display: block; margin-bottom: 16px; }
+  .wide { width: 500px; }
+  .phone { width: 340px; }
+  .light {
+    background: #f2f2f2; --card-background-color: #fff; --ha-card-border-color: #e0e0e0;
+    --primary-text-color: #212121; --secondary-text-color: #727272; --divider-color: #e0e0e0;
+  }
+  .dark {
+    background: #111; --card-background-color: #1c1c1c; --ha-card-border-color: #2c2c2c;
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --divider-color: #2c2c2c;
+  }
+  .theme { --success-color: #43a047; --warning-color: #ffa600; --error-color: #db4437; --info-color: #039be5; }
+</style>
+</head>
+<body>
+<script type="module">
+  import * as mdi from "https://cdn.jsdelivr.net/npm/@mdi/js@7.4.47/mdi.js";
+  const toKey = (name) => "mdi" + name.replace("mdi:", "").split("-").map((p) => p[0].toUpperCase() + p.slice(1)).join("");
+
+  customElements.define("ha-card", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML =
+        `<style>:host{display:block;background:var(--card-background-color);border:1px solid var(--ha-card-border-color);border-radius:12px}</style><slot></slot>`;
+    }
+  });
+  customElements.define("ha-icon", class extends HTMLElement {
+    static get observedAttributes() { return ["icon"]; }
+    attributeChangedCallback() {
+      this.style.display = "inline-flex";
+      const s = "var(--mdc-icon-size, 24px)";
+      this.innerHTML = `<svg viewBox="0 0 24 24" style="width:${s};height:${s};display:block;fill:currentColor"><path d="${mdi[toKey(this.getAttribute("icon"))] || ""}"/></svg>`;
+    }
+  });
+
+  // Friday, 27 November 2026, 7:05
+  const NOW = new Date(2026, 10, 27, 7, 5).getTime();
+  Date.now = () => NOW;
+  await import("../dist/house-weather-card.js");
+
+  const lang = new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en";
+  const N = lang === "de" ? { a: "Lena", b: "Jonas" } : { a: "Emma", b: "Noah" };
+  const H = (h) => new Date(2026, 10, 27, h).toISOString();
+
+  // [temp, apparent, probability, condition, wind]
+  const series = (from, rows) => rows.map(([t, a, p, c, w], i) => ({
+    datetime: H(from + i), temperature: t, apparent_temperature: a, precipitation_probability: p, condition: c, wind_speed: w,
+  }));
+  const COLD = {
+    home: series(7, [[3, 0, 80, "rainy", 18], [3, 0, 70, "rainy", 18], [3, 0, 60, "rainy", 16], [4, 1, 70, "rainy", 16], [5, 2, 90, "pouring", 20],
+      [5, 2, 80, "rainy", 20], [6, 3, 50, "rainy", 15], [6, 3, 40, "cloudy", 15], [6, 3, 30, "cloudy", 12], [5, 2, 20, "cloudy", 12],
+      [4, 1, 10, "cloudy", 10], [4, 1, 10, "cloudy", 10], [3, 0, 10, "cloudy", 8], [3, 0, 5, "cloudy", 8]]),
+    a: series(7, [[1, -2, 70, "rainy", 14], [2, -1, 70, "rainy", 14], [2, -1, 80, "rainy", 15], [4, 1, 90, "pouring", 18], [5, 2, 80, "rainy", 18],
+      [5, 2, 60, "rainy", 15], [5, 2, 40, "cloudy", 12], [5, 3, 30, "cloudy", 10], [4, 2, 20, "cloudy", 10], [3, 1, 10, "cloudy", 8]]),
+    b: series(7, [[3, 1, 30, "cloudy", 10], [3, 1, 40, "cloudy", 10], [4, 2, 60, "rainy", 12], [5, 3, 60, "rainy", 12], [6, 4, 50, "rainy", 10],
+      [7, 5, 40, "cloudy", 10], [7, 5, 30, "cloudy", 8], [7, 5, 20, "cloudy", 8], [6, 4, 10, "cloudy", 8], [5, 3, 10, "cloudy", 6]]),
+  };
+  const SPRING = {
+    home: series(7, [[11, 10, 0, "sunny", 6], [13, 12, 0, "sunny", 6], [14, 13, 0, "sunny", 6], [16, 16, 0, "sunny", 8], [18, 18, 0, "sunny", 8],
+      [19, 19, 0, "partlycloudy", 8], [20, 20, 5, "partlycloudy", 10], [21, 21, 5, "partlycloudy", 10], [21, 21, 10, "partlycloudy", 10],
+      [20, 20, 10, "partlycloudy", 8], [19, 19, 20, "cloudy", 8], [18, 18, 30, "cloudy", 8], [16, 16, 20, "cloudy", 6], [15, 15, 10, "cloudy", 6]]),
+    a: series(7, [[11, 11, 0, "sunny", 5], [13, 13, 0, "sunny", 5], [15, 15, 0, "sunny", 5], [17, 17, 0, "sunny", 6], [18, 18, 0, "sunny", 6],
+      [19, 19, 0, "partlycloudy", 6], [19, 19, 5, "partlycloudy", 6], [18, 18, 10, "partlycloudy", 6], [17, 17, 10, "cloudy", 6]]),
+    b: series(7, [[10, 9, 0, "sunny", 8], [12, 11, 0, "sunny", 8], [15, 15, 0, "sunny", 8], [18, 18, 0, "sunny", 8], [20, 20, 0, "sunny", 8],
+      [21, 21, 0, "partlycloudy", 8], [22, 22, 5, "partlycloudy", 8], [22, 22, 10, "partlycloudy", 8], [21, 21, 10, "cloudy", 8]]),
+  };
+  const FROST = {
+    home: series(7, [[-2, -5, 0, "cloudy", 9], [-1, -4, 0, "cloudy", 9], [0, -3, 0, "partlycloudy", 9], [1, -2, 0, "partlycloudy", 9],
+      [2, -1, 10, "partlycloudy", 9], [3, 0, 10, "sunny", 8], [4, 1, 0, "sunny", 8], [5, 2, 0, "sunny", 8], [4, 1, 10, "partlycloudy", 8],
+      [3, 0, 10, "partlycloudy", 8], [2, -1, 20, "cloudy", 9], [1, -2, 20, "cloudy", 9], [0, -3, 20, "cloudy", 9], [-1, -4, 10, "cloudy", 9]]),
+  };
+
+  function hass(data, now, opts = {}) {
+    const w = (name, first, extra = {}) => ({
+      state: first.condition,
+      attributes: {
+        friendly_name: name, temperature: first.temperature, apparent_temperature: first.apparent_temperature,
+        wind_speed: first.wind_speed, temperature_unit: "°C", wind_speed_unit: "km/h", precipitation_unit: "mm",
+        supported_features: 3, ...extra,
+      },
+    });
+    const daily = (rows) => [{ datetime: new Date(2026, 10, 27).toISOString(), temperature: Math.max(...rows.map((r) => r.temperature)),
+      templow: Math.min(...rows.map((r) => r.temperature)) - 2, condition: rows[0].condition }];
+    const forecasts = {
+      "weather.home|hourly": data.home, "weather.home|daily": daily(data.home),
+      "weather.school_a|hourly": data.a || data.home, "weather.school_b|hourly": data.b || data.home,
+    };
+    return {
+      locale: { language: lang }, language: lang,
+      themes: { darkMode: !!opts.dark },
+      states: {
+        "weather.home": w("Home", data.home[0]),
+        "weather.school_a": w("Bensheim", (data.a || data.home)[0]),
+        "weather.school_b": w("Darmstadt", (data.b || data.home)[0]),
+        "binary_sensor.schulfrei": { state: opts.free ? "on" : "off", attributes: {} },
+      },
+      connection: {
+        subscribeMessage(cb, msg) {
+          const f = forecasts[`${msg.entity_id}|${msg.forecast_type}`];
+          setTimeout(() => cb({ type: msg.forecast_type, forecast: f || [] }), 0);
+          return Promise.resolve(() => {});
+        },
+      },
+    };
+  }
+
+  const CONFIG = {
+    weather_entity: "weather.home",
+    free_day_entity: "binary_sensor.schulfrei",
+    kids: [
+      { name: N.a, weather_entity: "weather.school_a", location: "Bensheim" },
+      { name: N.b, weather_entity: "weather.school_b", location: "Darmstadt" },
+    ],
+  };
+
+  const T = lang === "de"
+    ? { cold: "Hell · Sektion · Freitag 7:05, kalt und nass", spring: "Hell · Sektion · ein Frühlingstag", darkCold: "Dunkel · Handy · gleicher Morgen", free: "Dunkel · Handy · schulfrei" }
+    : { cold: "Light · section · Friday 7:05, cold and wet", spring: "Light · section · a spring day", darkCold: "Dark · phone · same morning", free: "Dark · phone · no school" };
+
+  function column(cls, cards) {
+    const col = document.createElement("div");
+    col.className = `theme ${cls}`;
+    for (const [title, data, opts] of cards) {
+      const h = document.createElement("h3");
+      h.textContent = title;
+      col.appendChild(h);
+      const card = document.createElement("house-weather-card");
+      card.setConfig(CONFIG);
+      col.appendChild(card);
+      card.hass = hass(data, NOW, { ...opts, dark: cls.indexOf("dark") >= 0 });
+    }
+    document.body.appendChild(col);
+  }
+  column("light wide", [[T.cold, COLD], [T.spring, SPRING]]);
+  column("dark phone", [[T.darkCold, COLD], [T.free, FROST, { free: true }]]);
+</script>
+</body>
+</html>

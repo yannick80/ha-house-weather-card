@@ -1,0 +1,561 @@
+// Card tests: `node --test tests/*.mjs` – no npm dependencies.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const SOURCE = readFileSync(new URL("../dist/house-weather-card.js", import.meta.url), "utf8");
+
+// ------------------------------------------------------------ minimal DOM stub
+
+class FakeEl {
+  constructor(tag = "div") {
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this._text = "";
+    this.attributes = {};
+    this.children = [];
+    this.listeners = {};
+    const props = {};
+    this.style = { setProperty: (k, v) => (props[k] = v), getPropertyValue: (k) => props[k] || "", _props: props };
+  }
+  set textContent(v) { this._text = String(v); this.children = []; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set innerHTML(v) { this.children = []; this._text = ""; }
+  setAttribute(k, v) { this.attributes[k] = String(v); if (k === "class") this.className = String(v); }
+  getAttribute(k) { return this.attributes[k]; }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  click() { (this.listeners.click || []).forEach((fn) => fn({})); }
+  appendChild(c) { this.children.push(c); return c; }
+  matches(sel) {
+    if (sel.startsWith(".")) return sel.slice(1).split(".").every((c) => this.className.split(" ").includes(c));
+    return this.tagName === sel.toUpperCase();
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (n) => n.children.forEach((c) => { if (c.matches(sel)) out.push(c); walk(c); });
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+
+// Local times on 2026-11-27 (a Friday) and 2026-11-28 (a Saturday)
+const FRI = (h, m = 0) => new Date(2026, 10, 27, h, m).getTime();
+const SAT = (h, m = 0) => new Date(2026, 10, 28, h, m).getTime();
+const NOW = FRI(6, 50);
+
+function makeContext(extra = {}) {
+  const registry = new Map();
+  class HTMLElement {
+    constructor() { this.dispatched = []; this.children = []; }
+    attachShadow() { this.shadowRoot = new FakeEl("#shadow"); return this.shadowRoot; }
+    dispatchEvent(ev) { this.dispatched.push(ev); return true; }
+    appendChild(c) { this.children.push(c); return c; }
+  }
+  const D = class extends Date {};
+  D.now = () => ctx.__now;
+  const ctx = {
+    __now: NOW,
+    console: { info() {}, error(...a) { ctx.__errors.push(a); }, warn() {} },
+    __errors: [],
+    HTMLElement,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
+    customElements: {
+      get: (t) => registry.get(t),
+      define: (t, c) => { if (registry.has(t)) throw new Error(`already defined: ${t}`); registry.set(t, c); },
+      whenDefined: () => new Promise(() => {}),
+    },
+    document: {
+      createElement: (t) => { const C = registry.get(t); return C ? new C() : new FakeEl(t); },
+      createElementNS: (ns, t) => new FakeEl(t),
+    },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    Intl, Date: D, Math, JSON, Number, String, Object, Array, Promise, Error, RegExp, Set, parseFloat, parseInt, isFinite,
+    ...extra,
+  };
+  ctx.window = ctx;
+  return vm.createContext(ctx);
+}
+
+function loadCard(extra = {}) {
+  const ctx = makeContext({ module: { exports: {} }, ...extra });
+  vm.runInContext(SOURCE, ctx, { filename: "house-weather-card.js" });
+  return ctx;
+}
+
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const flush = () => new Promise((r) => setImmediate(r));
+
+// ------------------------------------------------------------ mock hass
+
+function mkHass(opts = {}) {
+  const lang = opts.lang || "de";
+  const w = (state, attrs = {}) => ({
+    state,
+    attributes: { temperature_unit: "°C", wind_speed_unit: "km/h", precipitation_unit: "mm", supported_features: 3, ...attrs },
+  });
+  const hass = {
+    locale: { language: lang }, language: lang,
+    themes: { darkMode: false },
+    states: {
+      "weather.home": w("rainy", { friendly_name: "Forecast Home", temperature: 3, apparent_temperature: 0, wind_speed: 18 }),
+      "weather.school_a": w("rainy", { friendly_name: "Bensheim", temperature: 2 }),
+      "weather.school_b": w("cloudy", { friendly_name: "Darmstadt", temperature: 4, supported_features: 1 }),
+      "binary_sensor.schulfrei": { state: "off", attributes: {} },
+      ...(opts.states || {}),
+    },
+  };
+  return hass;
+}
+
+// hourly entries from `start` (ms): [temp, pop, condition, extra]
+function hourly(start, rows) {
+  return rows.map(([temperature, pop, condition, extra = {}], i) => ({
+    datetime: new Date(start + i * 3600000).toISOString(),
+    temperature,
+    precipitation_probability: pop,
+    condition: condition || "cloudy",
+    ...extra,
+  }));
+}
+
+const COLD_WET = () => hourly(FRI(6), [
+  [2, 60, "rainy"], [1, 80, "rainy"], [1, 70, "rainy"], [3, 60], [4, 90, "pouring"], [5, 70], [5, 50], [6, 30],
+  [6, 30], [6, 20], [5, 10], [4, 10], [3, 10], [3, 10], [2, 0],
+]);
+const MILD_DRY = () => hourly(FRI(6), [
+  [11, 0, "sunny"], [11, 0, "sunny"], [13, 0, "sunny"], [15, 0, "sunny"], [17, 0, "sunny"], [18, 0, "sunny"],
+  [19, 0, "partlycloudy"], [20, 0, "partlycloudy"], [21, 5, "partlycloudy"], [21, 10], [20, 10], [19, 80, "rainy"], [17, 90, "rainy"],
+]);
+
+const CONFIG = {
+  weather_entity: "weather.home",
+  free_day_entity: "binary_sensor.schulfrei",
+  kids: [
+    { name: "Lena", weather_entity: "weather.school_a", location: "Bensheim" },
+    { name: "Jonas", weather_entity: "weather.school_b" },
+  ],
+};
+
+// ------------------------------------------------------------ old WebViews
+
+test("card evaluates as a classic script in one shared context, twice", () => {
+  const ctx = makeContext();
+  vm.runInContext(SOURCE, ctx);
+  vm.runInContext(SOURCE, ctx);
+  assert.ok(ctx.customElements.get("house-weather-card"));
+  assert.ok(ctx.customElements.get("house-weather-card-editor"));
+  assert.equal(ctx.window.customCards.filter((c) => c.type === "house-weather-card").length, 1);
+});
+
+test("source uses no syntax newer than ES2019", () => {
+  const code = SOURCE.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  const forbidden = [
+    [/\?\.(?!\d)/, "optional chaining ?."],
+    [/\?\?/, "nullish coalescing ??"],
+    [/(\|\||&&)=/, "logical assignment"],
+    [/\.at\(/, ".at()"],
+    [/\.replaceAll\(/, "replaceAll"],
+    [/\.replaceChildren\(/, "replaceChildren"],
+    [/this\.#\w|^\s*(static\s+)?#\w+\s*[=(;]/m, "#private class members"],
+    [/\(\?<[=!]/, "regex lookbehind"],
+  ];
+  for (const [re, name] of forbidden) assert.doesNotMatch(code, re, `forbidden syntax: ${name}`);
+});
+
+test("whole file is wrapped in its own function scope", () => {
+  const code = SOURCE.replace(/^\s*\/\*[\s\S]*?\*\/\s*/, "").trim();
+  assert.match(code, /^\(function \(\) \{/);
+  assert.match(code, /\}\)\(\);$/);
+});
+
+test("every color-mix() has a plain fallback right before it, no gap/inset", () => {
+  const lines = SOURCE.split(";").map((s) => s.trim());
+  lines.forEach((l, i) => {
+    if (!/background:\s*color-mix/.test(l)) return;
+    assert.match(lines[i - 1], /background:\s*rgba?\(/, `missing fallback before: ${l}`);
+  });
+  assert.doesNotMatch(SOURCE, /[\s{;]gap\s*:/);
+  assert.doesNotMatch(SOURCE, /[\s{;]inset\s*:/);
+});
+
+// ------------------------------------------------------------ helpers
+
+test("times, wind chill and units", () => {
+  const { parseTime, windChill, hourOf } = loadCard().module.exports;
+  assert.deepEqual(["07:00", "7:30", "16:00:00", "x", undefined].map((v) => parseTime(v)), [420, 450, 960, undefined, undefined]);
+  assert.equal(parseTime("bad", "07:00"), 420);
+  assert.equal(windChill(15, 30), 15, "no wind chill above 10 °C");
+  assert.equal(windChill(5, 3), 5, "no wind chill in calm air");
+  assert.ok(Math.abs(windChill(0, 20) - -5.2) < 0.1);
+  const h = hourOf(
+    { datetime: "2026-11-27T07:00:00Z", temperature: 41, wind_speed: 10, precipitation: 0.1, condition: "rainy" },
+    { temp: "°F", wind: "m/s", precip: "in" }
+  );
+  assert.equal(h.temp, 41);
+  assert.equal(h.tempC, 5);
+  assert.equal(h.windK, 36);
+  assert.ok(Math.abs(h.precipMm - 2.54) < 1e-9);
+  assert.ok(h.feelsC < 2, "wind chill applies when there is no apparent temperature");
+  assert.ok(Math.abs(h.feels - (h.feelsC * 9) / 5 - 32) < 1e-9, "feels like shown in °F");
+  assert.equal(hourOf({ datetime: "x" }, {}), undefined);
+});
+
+test("advice: cold and wet, mild, spring, wind, sun, thresholds", () => {
+  const { advise, thresholdsOf } = loadCard().module.exports;
+  const th = thresholdsOf({});
+  const H = (tempC, extra = {}) => ({ t: 0, tempC, temp: tempC, feelsC: tempC, cond: "cloudy", ...extra });
+  assert.deepEqual(plain(advise([H(1, { pop: 80 }), H(5)], th).tiles), ["beanie", "scarf", "gloves", "winter_jacket", "umbrella"]);
+  assert.deepEqual(plain(advise([H(4), H(7)], th).tiles), ["beanie", "scarf", "winter_jacket"]);
+  assert.deepEqual(plain(advise([H(11), H(13)], th).tiles), ["jacket"]);
+  assert.deepEqual(plain(advise([H(11), H(22)], th).tiles), ["jacket", "tshirt"]);
+  assert.deepEqual(plain(advise([H(18), H(23)], th).tiles), ["tshirt"]);
+  assert.deepEqual(plain(advise([H(12, { pop: 60, windK: 45 })], th).tiles), ["jacket", "raincoat"]);
+  assert.deepEqual(plain(advise([H(20, { cond: "sunny" }), H(27, { cond: "sunny" })], th).tiles), ["tshirt", "sun"]);
+  assert.equal(advise([H(20, { cond: "sunny", night: true }), H(27, { cond: "sunny", night: true })], th).tiles.indexOf("sun"), -1);
+  // Feels like counts, not the air temperature
+  assert.deepEqual(plain(advise([H(9, { feelsC: 4 })], th).tiles), ["beanie", "scarf", "winter_jacket"]);
+  // Probability below the threshold: dry, even with a rainy symbol
+  assert.equal(advise([H(12, { pop: 30, cond: "rainy" })], th).wet, false);
+  // No probability: precipitation amount, then the condition
+  assert.equal(advise([H(12, { precipMm: 0.3 })], th).wet, true);
+  assert.equal(advise([H(12, { precipMm: 0.1 }), H(12, { precipMm: 0.1 })], th).wet, false);
+  assert.equal(advise([H(12, { cond: "pouring" })], th).wet, true);
+  assert.equal(advise([H(0, { cond: "snowy" })], th).snow, true);
+  assert.equal(advise([], th), undefined);
+  // Own thresholds
+  const own = thresholdsOf({ thresholds: { beanie: 12, rain_probability: "20" } });
+  assert.equal(own.beanie, 12);
+  assert.equal(own.rain_probability, 20);
+  assert.deepEqual(plain(advise([H(11, { pop: 25 })], own).tiles), ["beanie", "jacket", "umbrella"]);
+});
+
+test("kid-friendly sentences in German and English", () => {
+  const { advise, sentence, thresholdsOf, STRINGS } = loadCard().module.exports;
+  const th = thresholdsOf({});
+  const H = (tempC, extra = {}) => ({ t: 0, tempC, feelsC: tempC, cond: "cloudy", ...extra });
+  const de = (hs) => sentence(advise(hs, th), STRINGS.de);
+  assert.equal(de([H(1, { pop: 80 })]), "Sehr kalt und nass – Mütze, Schal und Handschuhe an, Schirm mit!");
+  assert.equal(de([H(4, { pop: 60 })]), "Kalt und nass – Mütze und Schal an, Schirm mit!");
+  assert.equal(de([H(9)]), "Frisch – Winterjacke an!");
+  assert.equal(de([H(9), H(21)]), "Frisch – morgens Winterjacke, später T-Shirt!");
+  assert.equal(de([H(12)]), "Frisch – eine Jacke reicht!");
+  assert.equal(de([H(11), H(22)]), "Frisch – morgens Jacke, später T-Shirt!");
+  assert.equal(de([H(20, { cond: "sunny" }), H(27, { cond: "sunny" })]), "Sonnig und warm – T-Shirt-Wetter, Sonnencreme nicht vergessen!");
+  assert.equal(de([H(0, { pop: 60, cond: "snowy" })]), "Sehr kalt mit Schnee – Mütze, Schal und Handschuhe an, Schirm mit!");
+  assert.equal(sentence(advise([H(4, { pop: 60 })], th), STRINGS.en), "Cold and wet – hat and scarf on, take an umbrella!");
+});
+
+test("free days: own sensor, its state, weekend fallback", () => {
+  const { isFreeDay } = loadCard().module.exports;
+  const hass = mkHass();
+  const cfg = { free_day_entity: "binary_sensor.schulfrei" };
+  assert.equal(isFreeDay(hass, cfg, FRI(7)), false);
+  hass.states["binary_sensor.schulfrei"].state = "on";
+  assert.equal(isFreeDay(hass, cfg, FRI(7)), true);
+  // A workday sensor: "off" means no school
+  hass.states["binary_sensor.workday"] = { state: "off", attributes: {} };
+  assert.equal(isFreeDay(hass, { free_day_entity: "binary_sensor.workday", free_day_state: "off" }, FRI(7)), true);
+  // Without a sensor (or while it is unavailable): Saturday and Sunday
+  assert.equal(isFreeDay(hass, {}, FRI(7)), false);
+  assert.equal(isFreeDay(hass, {}, SAT(7)), true);
+  hass.states["binary_sensor.schulfrei"].state = "unavailable";
+  assert.equal(isFreeDay(hass, cfg, SAT(7)), true);
+});
+
+test("forecast subscriptions follow the supported features", () => {
+  const { wantedForecasts } = loadCard().module.exports;
+  const hass = mkHass();
+  hass.states["weather.hourly_only"] = { state: "sunny", attributes: { supported_features: 2 } };
+  assert.deepEqual(plain(wantedForecasts(hass, CONFIG)), ["weather.home|hourly", "weather.home|daily", "weather.school_a|hourly", "weather.school_b|daily"]);
+  assert.deepEqual(plain(wantedForecasts(hass, { weather_entity: "weather.hourly_only", kids: [{ name: "x" }] })), ["weather.hourly_only|hourly"]);
+  assert.deepEqual(plain(wantedForecasts(hass, {})), []);
+});
+
+// ------------------------------------------------------------ model
+
+function fc(overrides = {}) {
+  return {
+    "weather.home|hourly": COLD_WET(),
+    "weather.home|daily": [{ datetime: new Date(FRI(0)).toISOString(), temperature: 6, templow: 1, condition: "rainy" }],
+    "weather.school_a|hourly": COLD_WET(),
+    "weather.school_b|daily": [{ datetime: new Date(FRI(0)).toISOString(), temperature: 7, templow: 3, precipitation_probability: 60, condition: "rainy" }],
+    ...overrides,
+  };
+}
+
+function memCache() {
+  const m = {};
+  return { get: (k) => m[k], set: (k, v) => (m[k] = v), m };
+}
+
+test("school day: weather now, strip, one block per kid with the 7–16 window", () => {
+  const { model } = loadCard().module.exports;
+  const d = plain(model(mkHass(), CONFIG, fc(), NOW, memCache()));
+  assert.equal(d.now.temp, "3°");
+  assert.equal(d.now.cond, "Regen");
+  assert.equal(d.now.meta, "gefühlt 0° · Regen 60 % · Wind 18 km/h");
+  assert.equal(d.now.loc, "Zuhause");
+  assert.equal(d.now.hi, "6°");
+  assert.equal(d.now.lo, "1°");
+  assert.equal(d.now.cls, "rain");
+  assert.equal(d.section, "Was ziehe ich heute an?");
+  assert.equal(d.badge, "");
+  // strip: 6, 8, … in 2-hour steps, max probability of each slot, school hours marked
+  assert.deepEqual(d.strip.map((s) => s.label), ["6", "8", "10", "12", "14", "16", "18"]);
+  assert.deepEqual(d.strip.map((s) => s.rain), ["80 %", "70 %", "90 %", "50 %", "30 %", "", ""]);
+  assert.deepEqual(d.strip.map((s) => s.in), [false, true, true, true, true, false, false]);
+  assert.equal(d.blocks.length, 2);
+  const [lena, jonas] = d.blocks;
+  assert.equal(lena.name, "Lena");
+  assert.equal(lena.where, "Bensheim · 7–16 Uhr");
+  assert.deepEqual(lena.tiles.map((t) => t.key), ["beanie", "scarf", "gloves", "winter_jacket", "umbrella"]);
+  assert.deepEqual(lena.tiles.map((t) => t.label), ["Mütze", "Schal", "Handschuhe", "Winterjacke", "Schirm"]);
+  assert.equal(lena.say, "Sehr kalt und nass – Mütze, Schal und Handschuhe an, Schirm mit!");
+  assert.equal(lena.why.map((p) => p.text).join(""), "Schulweg 1° · max. 6° · Regen 90 % um 10 Uhr");
+  assert.deepEqual(lena.why.filter((p) => p.bold).map((p) => p.text), ["1°", "6°", "90 %"]);
+  // Jonas' place only has a daily forecast: low in the morning, high later
+  assert.equal(jonas.where, "Darmstadt · 7–16 Uhr");
+  assert.deepEqual(jonas.tiles.map((t) => t.key), ["beanie", "scarf", "winter_jacket", "umbrella"]);
+});
+
+test("rain after school does not ask for an umbrella", () => {
+  const { model } = loadCard().module.exports;
+  const d = plain(model(mkHass(), { weather_entity: "weather.home", kids: [{ name: "Lena" }] }, fc({ "weather.home|hourly": MILD_DRY() }), NOW, memCache()));
+  const lena = d.blocks[0];
+  assert.equal(lena.where, "Zuhause · 7–16 Uhr");
+  assert.deepEqual(lena.tiles.map((t) => t.key), ["jacket", "tshirt"]);
+  assert.match(lena.why.map((p) => p.text).join(""), /trocken$/);
+  // with school until 18:00 the rain at 17:00 counts
+  const late = plain(model(mkHass(), { weather_entity: "weather.home", school_to: "18:00", kids: [{ name: "Lena" }] }, fc({ "weather.home|hourly": MILD_DRY() }), NOW, memCache()));
+  assert.ok(late.blocks[0].tiles.some((t) => t.key === "umbrella"));
+  // and so does a per-kid time
+  const kid = plain(model(mkHass(), { weather_entity: "weather.home", kids: [{ name: "Lena", to: "18:00" }] }, fc({ "weather.home|hourly": MILD_DRY() }), NOW, memCache()));
+  assert.match(kid.blocks[0].where, /7–18 Uhr/);
+  assert.ok(kid.blocks[0].tiles.some((t) => t.key === "umbrella"));
+});
+
+test("free day: one family block from the weather at home, 9–19", () => {
+  const { model } = loadCard().module.exports;
+  const hass = mkHass();
+  hass.states["binary_sensor.schulfrei"].state = "on";
+  const d = plain(model(hass, CONFIG, fc(), NOW, memCache()));
+  assert.equal(d.section, "Was ziehen wir heute an?");
+  assert.equal(d.badge, "Schulfrei");
+  assert.equal(d.blocks.length, 1);
+  assert.equal(d.blocks[0].name, "Familie");
+  assert.equal(d.blocks[0].where, "Zuhause · 9–19 Uhr");
+  assert.equal(d.blocks[0].entity, "weather.home");
+  assert.match(d.blocks[0].why.map((p) => p.text).join(""), /^Morgens /);
+  assert.deepEqual(d.strip.map((s) => s.in), [false, false, true, true, true, true, true]);
+  // Saturday without a sensor is free too
+  const sat = plain(model(mkHass(), { weather_entity: "weather.home", kids: CONFIG.kids }, fc(), SAT(8), memCache()));
+  assert.equal(sat.badge, "Schulfrei");
+  // No kids configured: the family block every day, without the badge
+  const none = plain(model(mkHass(), { weather_entity: "weather.home" }, fc(), NOW, memCache()));
+  assert.equal(none.blocks[0].name, "Familie");
+  assert.equal(none.badge, "");
+});
+
+test("during and after school: remaining hours, then the morning's advice", () => {
+  const { model } = loadCard().module.exports;
+  const cfg = { weather_entity: "weather.home", kids: [{ name: "Lena" }] };
+  const cache = memCache();
+  const morning = plain(model(mkHass(), cfg, fc(), NOW, cache));
+  // just after 7 it is still the way to school
+  assert.match(plain(model(mkHass(), cfg, fc(), FRI(7, 40), memCache())).blocks[0].why.map((p) => p.text).join(""), /^Schulweg /);
+  // at noon the forecast starts at 12:00 – only the rest of the school day counts
+  const noonFc = fc({ "weather.home|hourly": COLD_WET().slice(6) });
+  const noon = plain(model(mkHass(), cfg, noonFc, FRI(12, 10), cache));
+  assert.match(noon.blocks[0].why.map((p) => p.text).join(""), /^Jetzt /);
+  // after school there are no school hours left: the fuller morning advice stays
+  const eveFc = fc({ "weather.home|hourly": COLD_WET().slice(12) });
+  const eve = plain(model(mkHass(), cfg, eveFc, FRI(18, 30), cache));
+  assert.deepEqual(eve.blocks[0].tiles, morning.blocks[0].tiles);
+  assert.equal(eve.blocks[0].say, morning.blocks[0].say);
+  // without a cache: a note instead of an empty block
+  const fresh = plain(model(mkHass(), cfg, eveFc, FRI(18, 30), memCache()));
+  assert.equal(fresh.blocks[0].note, "Für heute vorbei.");
+  assert.deepEqual(fresh.blocks[0].tiles, []);
+  // a new day starts at midnight with a new key
+  const next = plain(model(mkHass(), cfg, fc({ "weather.home|hourly": [] }), SAT(0, 5), cache));
+  assert.equal(next.blocks[0].name, "Familie");
+});
+
+test("loading, missing entities, no weather entity", () => {
+  const { model } = loadCard().module.exports;
+  const loading = plain(model(mkHass(), CONFIG, {}, NOW, memCache()));
+  assert.equal(loading.blocks[0].note, "Vorhersage wird geladen …");
+  assert.deepEqual(loading.strip, []);
+  assert.equal(loading.now.temp, "3°");
+  const missing = plain(model(mkHass(), { weather_entity: "weather.home", kids: [{ name: "X", weather_entity: "weather.nope" }] }, fc(), NOW, memCache()));
+  assert.equal(missing.blocks[0].note, "Wetter-Entität nicht gefunden: weather.nope");
+  const noHome = plain(model(mkHass(), { weather_entity: "weather.gone" }, {}, NOW, memCache()));
+  assert.equal(noHome.now.missing, "Wetter-Entität nicht gefunden: weather.gone");
+  assert.match(plain(model(mkHass(), {}, {}, NOW, memCache())).hint, /Wetter-Entität/);
+});
+
+test("precipitation amount when there is no probability, °F and English", () => {
+  const { model } = loadCard().module.exports;
+  const hass = mkHass({ lang: "en" });
+  Object.assign(hass.states["weather.home"].attributes, { temperature_unit: "°F", temperature: 37, apparent_temperature: undefined, wind_speed: 11, wind_speed_unit: "mph" });
+  const rows = hourly(FRI(6), Array.from({ length: 12 }, (_, i) => [37 + i, undefined, i === 3 ? "rainy" : "cloudy", { precipitation: i === 3 ? 0.04 : 0 }]));
+  rows.forEach((r) => delete r.precipitation_probability);
+  hass.states["weather.home"].attributes.precipitation_unit = "in";
+  const d = plain(model(hass, { weather_entity: "weather.home", kids: [{ name: "Lena", location: "School" }] }, { "weather.home|hourly": rows }, NOW, memCache()));
+  assert.equal(d.section, "What should I wear today?");
+  assert.equal(d.blocks[0].where, "School · 7 am–4 pm");
+  assert.ok(d.blocks[0].tiles.some((t) => t.key === "umbrella"), "1 mm counts as rain");
+  assert.match(d.blocks[0].why.map((p) => p.text).join(""), /^Way to school 38° · max\. 46° · rain 0\.04 in from 9 AM$/);
+  assert.match(d.now.meta, /^feels like 29° · wind 11 mph$/);
+});
+
+// ------------------------------------------------------------ card
+
+function mockConnection() {
+  const conn = { subs: [], unsubscribed: [] };
+  conn.subscribeMessage = (cb, msg) => {
+    conn.subs.push({ cb, msg });
+    return Promise.resolve(() => conn.unsubscribed.push(msg.entity_id + "|" + msg.forecast_type));
+  };
+  return conn;
+}
+
+function snapshot(card) {
+  const r = card.shadowRoot;
+  const all = (s) => r.querySelectorAll(s);
+  return {
+    text: r.textContent,
+    kids: all(".kid").map((k) => ({
+      name: k.querySelector(".kid-name").textContent,
+      say: k.querySelector(".kid-say") ? k.querySelector(".kid-say").textContent : "",
+      note: k.querySelector(".kid-note") ? k.querySelector(".kid-note").textContent : "",
+      tiles: k.querySelectorAll(".tile").map((t) => t.textContent),
+      el: k,
+    })),
+    hours: all(".h").length,
+    now: r.querySelector(".now"),
+    warning: r.querySelector(".warning") && r.querySelector(".warning").textContent,
+  };
+}
+
+test("card subscribes to forecasts, renders them and unsubscribes", async () => {
+  const ctx = loadCard();
+  const Card = ctx.customElements.get("house-weather-card");
+  const card = new Card();
+  const conn = mockConnection();
+  const hass = { ...mkHass(), connection: conn };
+  card.setConfig(CONFIG);
+  card.connectedCallback();
+  card.hass = hass;
+  assert.deepEqual(conn.subs.map((s) => plain(s.msg)), [
+    { type: "weather/subscribe_forecast", forecast_type: "hourly", entity_id: "weather.home" },
+    { type: "weather/subscribe_forecast", forecast_type: "daily", entity_id: "weather.home" },
+    { type: "weather/subscribe_forecast", forecast_type: "hourly", entity_id: "weather.school_a" },
+    { type: "weather/subscribe_forecast", forecast_type: "daily", entity_id: "weather.school_b" },
+  ]);
+  let s = snapshot(card);
+  assert.deepEqual(s.kids.map((k) => k.note), ["Vorhersage wird geladen …", "Vorhersage wird geladen …"]);
+  const data = fc();
+  conn.subs.forEach((sub) => sub.cb({ type: sub.msg.forecast_type, forecast: data[`${sub.msg.entity_id}|${sub.msg.forecast_type}`] }));
+  s = snapshot(card);
+  assert.equal(s.hours, 7);
+  assert.deepEqual(s.kids[0].tiles, ["Mütze", "Schal", "Handschuhe", "Winterjacke", "Schirm"]);
+  assert.equal(s.kids[0].say, "Sehr kalt und nass – Mütze, Schal und Handschuhe an, Schirm mit!");
+  // a new hass object with the same entities does not subscribe again
+  card.hass = { ...hass };
+  assert.equal(conn.subs.length, 4);
+  card.disconnectedCallback();
+  await flush();
+  assert.equal(conn.unsubscribed.length, 4);
+});
+
+test("tap on the weather or a kid opens more-info", () => {
+  const ctx = loadCard();
+  const card = new (ctx.customElements.get("house-weather-card"))();
+  card.setConfig(CONFIG);
+  card.hass = mkHass();
+  const s = snapshot(card);
+  s.now.click();
+  s.kids[1].el.click();
+  assert.deepEqual(card.dispatched.map((e) => e.detail.entityId), ["weather.home", "weather.school_b"]);
+});
+
+test("names are set as text, never parsed as HTML", () => {
+  const ctx = loadCard();
+  const card = new (ctx.customElements.get("house-weather-card"))();
+  card.setConfig({ weather_entity: "weather.home", kids: [{ name: "<img src=x onerror=alert(1)>" }] });
+  card.hass = mkHass();
+  assert.equal(snapshot(card).kids[0].name, "<img src=x onerror=alert(1)>");
+});
+
+test("render errors are shown inside the card", () => {
+  const ctx = loadCard();
+  const card = new (ctx.customElements.get("house-weather-card"))();
+  card.setConfig(CONFIG);
+  const hass = mkHass();
+  Object.defineProperty(hass, "states", { get() { throw new Error("boom"); } });
+  card.hass = hass;
+  assert.match(snapshot(card).warning, /boom/);
+});
+
+test("invalid config is rejected, empty config is fine", () => {
+  const ctx = loadCard();
+  const card = new (ctx.customElements.get("house-weather-card"))();
+  assert.throws(() => card.setConfig("x"), /Invalid/);
+  assert.throws(() => card.setConfig({ weather_entity: "sensor.x" }), /weather entity/);
+  assert.throws(() => card.setConfig({ kids: "Lena" }), /list/);
+  assert.throws(() => card.setConfig({ kids: [{ weather_entity: "sensor.x" }] }), /entry 1/);
+  card.setConfig({});
+  card.hass = mkHass();
+  assert.match(card.shadowRoot.textContent, /Wetter-Entität/);
+  const stub = ctx.customElements.get("house-weather-card").getStubConfig(mkHass());
+  assert.equal(stub.weather_entity, "weather.home");
+});
+
+test("grid and layout options", () => {
+  const ctx = loadCard();
+  const card = new (ctx.customElements.get("house-weather-card"))();
+  assert.deepEqual(plain(card.getGridOptions()), { columns: 12, min_columns: 6, rows: "auto" });
+  card.setConfig(CONFIG);
+  assert.equal(card.getCardSize(), 8);
+});
+
+// ------------------------------------------------------------ editor
+
+test("editor maps kids to expandable groups and drops defaults", () => {
+  const ctx = loadCard();
+  const Editor = ctx.customElements.get("house-weather-card-editor");
+  const ed = new Editor();
+  ed.setConfig({ type: "custom:house-weather-card", ...CONFIG });
+  ed._hass = mkHass();
+  const titles = plain(ed._schema()).filter((s) => s.type === "expandable").map((s) => s.title);
+  assert.deepEqual(titles, ["Lena", "Jonas", "Kind hinzufügen", "Schwellen"]);
+  ed._onFormValue({
+    weather_entity: "weather.home",
+    school_from: "07:00:00",
+    school_to: "15:30:00",
+    free_day_entity: "binary_sensor.schulfrei",
+    free_day_state: "on",
+    kid0: { name: "Lena", kid_weather: "weather.school_a", kid_location: "Bensheim" },
+    kid1: { name: "", kid_weather: "" },
+    kid2: { name: "Mia", from: "08:00:00" },
+    thresholds: { beanie: 8, scarf: 6, rain_probability: 40 },
+  });
+  const cfg = plain(ed.dispatched[0].detail.config);
+  assert.deepEqual(cfg, {
+    weather_entity: "weather.home",
+    school_to: "15:30:00",
+    free_day_entity: "binary_sensor.schulfrei",
+    kids: [
+      { name: "Lena", weather_entity: "weather.school_a", location: "Bensheim" },
+      { name: "Mia", from: "08:00:00" },
+    ],
+    thresholds: { scarf: 6 },
+    type: "custom:house-weather-card",
+  });
+});
