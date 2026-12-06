@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Sunscreen from the UV index: when the forecast has `uv_index`, the
+  sunscreen tile shows from UV 3 during the hours (new threshold `uv`), also
+  on cool or cloudy days, and not below it. The reason names the strongest
+  hour, e.g. "UV 6 at 1 PM". Without a UV index the rule stays sunny, dry and
+  25 °C.
+
 ## 0.2.0 - 2026-11-28
 
 ### Changed

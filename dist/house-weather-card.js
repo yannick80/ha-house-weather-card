@@ -35,6 +35,7 @@ const THRESHOLDS = {
   rain_probability: 40,
   rain_amount: 0.5,
   raincoat_wind: 40,
+  uv: 3,
 };
 
 // Without precipitation data, an hour counts as wet by its condition
@@ -110,6 +111,7 @@ const STRINGS = {
     snow_at: "Schnee {v} um {h}",
     rain_from: "Regen {v} ab {h}",
     snow_from: "Schnee {v} ab {h}",
+    uv_at: "UV {v} um {h}",
     dry: "trocken",
     span: "{a}–{b} Uhr",
     loading: "Vorhersage wird geladen …",
@@ -167,10 +169,11 @@ const STRINGS = {
       winter_jacket: "Winterjacke ab gefühlt (°C)",
       jacket: "Jacke ab gefühlt (°C)",
       tshirt: "T-Shirt ab gefühlt (°C)",
-      sun: "Sonnencreme ab (°C, sonnig)",
+      sun: "Sonnencreme ab (°C, sonnig, ohne UV-Index)",
       rain_probability: "Schirm ab Regenwahrscheinlichkeit (%)",
       rain_amount: "Schirm ab Regenmenge (mm)",
       raincoat_wind: "Regenjacke statt Schirm ab Wind (km/h)",
+      uv: "Sonnencreme ab UV-Index",
     },
   },
   en: {
@@ -191,6 +194,7 @@ const STRINGS = {
     snow_at: "snow {v} at {h}",
     rain_from: "rain {v} from {h}",
     snow_from: "snow {v} from {h}",
+    uv_at: "UV {v} at {h}",
     dry: "dry",
     span: "{a}–{b}",
     loading: "Loading forecast …",
@@ -248,10 +252,11 @@ const STRINGS = {
       winter_jacket: "Winter coat at feels like (°C)",
       jacket: "Jacket at feels like (°C)",
       tshirt: "T-shirt from feels like (°C)",
-      sun: "Sunscreen from (°C, sunny)",
+      sun: "Sunscreen from (°C, sunny, without UV index)",
       rain_probability: "Umbrella from rain probability (%)",
       rain_amount: "Umbrella from rain amount (mm)",
       raincoat_wind: "Rain jacket instead of umbrella from wind (km/h)",
+      uv: "Sunscreen from UV index",
     },
   },
 };
@@ -356,6 +361,7 @@ function hourOf(f, u) {
     precip,
     precipMm: toMm(precip, u.precip),
     windK,
+    uv: num(f.uv_index),
   };
 }
 
@@ -463,6 +469,7 @@ function advise(hours, th) {
   let wet = false;
   let snow = false;
   let sunny = false;
+  let uv;
   for (const h of hours) {
     const f = h.feelsC !== undefined ? h.feelsC : h.tempC;
     if (f !== undefined) {
@@ -482,6 +489,7 @@ function advise(hours, th) {
       if (SNOW.indexOf(h.cond) >= 0) snow = true;
     }
     if (SUNNY.indexOf(h.cond) >= 0 && !h.night) sunny = true;
+    if (h.uv !== undefined && !h.night && (!uv || h.uv > uv.uv)) uv = h;
   }
   if (sumMm >= th.rain_amount && sumMm > 0) {
     wet = true;
@@ -498,7 +506,8 @@ function advise(hours, th) {
     if (maxF >= th.tshirt || minF > th.jacket) tiles.push("tshirt");
   }
   if (wet) tiles.push(wind >= th.raincoat_wind ? "raincoat" : "umbrella");
-  if (sunny && !wet && max && max.tempC >= th.sun) tiles.push("sun");
+  // With a UV index in the forecast it decides alone; else sunny, dry and warm
+  if (uv ? uv.uv >= th.uv : sunny && !wet && max && max.tempC >= th.sun) tiles.push("sun");
 
   const has = (k) => tiles.indexOf(k) >= 0;
   let level;
@@ -508,7 +517,7 @@ function advise(hours, th) {
     else if (has("winter_jacket") || has("jacket")) level = "cool";
     else level = sunny && !wet ? "sunny" : "warm";
   }
-  return { tiles, level, wet, snow, minFeelsC: minF, max, pop, firstWet, sumMm, wind };
+  return { tiles, level, wet, snow, minFeelsC: minF, max, pop, firstWet, sumMm, wind, uv };
 }
 
 // "Kalt und nass – Mütze, Schal und Handschuhe an, Schirm mit!"
@@ -572,6 +581,12 @@ function reason(a, first, label, t, lang, u) {
     push(s[0]);
     if (mm) push(mm, true);
     push(s[1].replace(/\s+$/, ""));
+  }
+  if (a.uv && a.tiles.indexOf("sun") >= 0) {
+    const s = fmt(t.uv_at, { v: "\u0000", h: hourLabel(a.uv.t, lang) }).split("\u0000");
+    push(` · ${s[0]}`);
+    push(String(Math.round(a.uv.uv)), true);
+    push(s[1]);
   }
   return out.filter((p) => p.text);
 }
