@@ -74,7 +74,7 @@ In HACS, add `https://github.com/yannick80/ha-house-weather-card` as a custom re
 ### Manual installation
 
 1. Download `house-weather-card.js` from the [latest release](https://github.com/yannick80/ha-house-weather-card/releases/latest) to `config/www/`.
-2. Under **Settings** > **Dashboards** > three dots > **Resources**, add `/local/house-weather-card.js?v=0.2.0` as **JavaScript module**.
+2. Under **Settings** > **Dashboards** > three dots > **Resources**, add `/local/house-weather-card.js?v=0.3.0` as **JavaScript module**.
 3. Reload the browser. Raise the `?v=` number after each update.
 <!-- ha-marketplace:exclude-end -->
 
@@ -109,9 +109,9 @@ The card takes every forecast hour between the start and the end of school (defa
 | T-shirt | warmest hour feels like 20 °C or more, or the whole day is warmer than 16 °C |
 | Umbrella | an hour with a 40 % chance of rain or more. Without a probability: 0.2 mm in an hour or 0.5 mm in total, or a rainy condition. |
 | Rain jacket | instead of the umbrella when the wind reaches 40 km/h |
-| Sunscreen | sunny, dry and 25 °C or more |
+| Sunscreen | UV index 3 or more during the hours. Without a UV index in the forecast: sunny, dry and 25 °C or more. |
 
-During school hours, rain after school does not ask for an umbrella; once school is over, the next three hours count. All thresholds can be changed under `thresholds` (in °C, %, mm and km/h, also when Home Assistant shows °F or mph).
+During school hours, rain after school does not ask for an umbrella; once school is over, the next three hours count. When sunscreen is shown because of the UV index, the reason names the strongest hour, for example *· UV 6 at 1 PM*. Whether the forecast has a UV index depends on the weather integration. All thresholds can be changed under `thresholds` (in °C, %, mm and km/h, also when Home Assistant shows °F or mph).
 
 ## Options
 
@@ -125,7 +125,7 @@ During school hours, rain after school does not ask for an umbrella; once school
 | `free_day_entity` | – | Entity that says whether there is school today. Without it: Saturday and Sunday. |
 | `free_day_state` | `on` | State (or list of states) of `free_day_entity` that means *no school*. For a Workday sensor use `off`. |
 | `family_from` / `family_to` | `09:00` / `19:00` | Hours of the family block |
-| `thresholds` | see above | `beanie`, `scarf`, `gloves`, `winter_jacket`, `jacket`, `tshirt`, `sun` (°C), `rain_probability` (%), `rain_amount` (mm), `raincoat_wind` (km/h) |
+| `thresholds` | see above | `beanie`, `scarf`, `gloves`, `winter_jacket`, `jacket`, `tshirt`, `sun` (°C, only without UV index), `rain_probability` (%), `rain_amount` (mm), `raincoat_wind` (km/h), `uv` (UV index, default 3) |
 
 Each child:
 

@@ -234,6 +234,45 @@ test("advice: cold and wet, mild, spring, wind, sun, thresholds", () => {
   assert.deepEqual(plain(advise([H(11, { pop: 25 })], own).tiles), ["beanie", "jacket", "umbrella"]);
 });
 
+test("sunscreen follows the UV index when the forecast has one", () => {
+  const { advise, thresholdsOf, hourOf } = loadCard().module.exports;
+  const th = thresholdsOf({});
+  assert.equal(th.uv, 3);
+  const H = (tempC, extra = {}) => ({ t: 0, tempC, temp: tempC, feelsC: tempC, cond: "cloudy", ...extra });
+  const sun = (hs, t) => advise(hs, t || th).tiles.indexOf("sun") >= 0;
+  assert.equal(hourOf({ datetime: "2026-06-01T10:00:00Z", temperature: 20, uv_index: 6 }, {}).uv, 6);
+  // UV 3 or more asks for sunscreen, also when it is cool, cloudy or showery
+  assert.equal(sun([H(14, { uv: 2 }), H(16, { uv: 4 })]), true);
+  assert.equal(sun([H(18, { uv: 5, pop: 60, cond: "rainy" })]), true);
+  // Below 3: no sunscreen, even when sunny and hot
+  assert.equal(sun([H(27, { cond: "sunny", uv: 2 }), H(29, { cond: "sunny", uv: 2 })]), false);
+  // Night hours do not count
+  assert.equal(sun([H(20, { uv: 5, night: true }), H(20, { uv: 1 })]), false);
+  // The strongest hour is kept for the reason
+  assert.equal(advise([H(14, { uv: 4 }), H(16, { uv: 7 })], th).uv.uv, 7);
+  // Without any UV value: sunny, dry and 25 °C as before
+  assert.equal(sun([H(20, { cond: "sunny" }), H(27, { cond: "sunny" })]), true);
+  assert.equal(advise([H(20, { cond: "sunny" })], th).uv, undefined);
+  // Own threshold
+  assert.equal(sun([H(16, { uv: 4 })], thresholdsOf({ thresholds: { uv: 5 } })), false);
+});
+
+test("reason names the UV index when sunscreen is shown", () => {
+  const { model } = loadCard().module.exports;
+  const hass = mkHass({ states: { "weather.home": { state: "sunny", attributes: { temperature_unit: "°C", wind_speed_unit: "km/h", precipitation_unit: "mm", supported_features: 3, temperature: 15 } } } });
+  const uvDay = hourly(SAT(6), [
+    [12, 0, "sunny", { uv_index: 0 }], [13, 0, "sunny", { uv_index: 1 }], [14, 0, "sunny", { uv_index: 2 }], [16, 0, "sunny", { uv_index: 3 }],
+    [17, 0, "sunny", { uv_index: 4 }], [18, 0, "sunny", { uv_index: 5 }], [18, 0, "sunny", { uv_index: 5 }], [18, 0, "sunny", { uv_index: 4 }],
+    [17, 0, "sunny", { uv_index: 3 }], [16, 0, "sunny", { uv_index: 2 }], [15, 0, "sunny", { uv_index: 1 }], [14, 0, "sunny", { uv_index: 0 }],
+    [13, 0, "sunny", { uv_index: 0 }], [12, 0, "sunny", { uv_index: 0 }],
+  ]);
+  const d = plain(model(hass, { weather_entity: "weather.home" }, { "weather.home|hourly": uvDay }, SAT(8)));
+  const fam = d.blocks[0];
+  assert.ok(fam.tiles.some((t) => t.key === "sun"));
+  assert.equal(fam.why.map((p) => p.text).join(""), "Morgens 16° · max. 18° · trocken · UV 5 um 11 Uhr");
+  assert.ok(fam.why.some((p) => p.bold && p.text === "5"));
+});
+
 test("kid-friendly sentences in German and English", () => {
   const { advise, sentence, thresholdsOf, STRINGS } = loadCard().module.exports;
   const th = thresholdsOf({});
