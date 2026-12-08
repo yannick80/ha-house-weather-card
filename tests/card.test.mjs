@@ -563,6 +563,35 @@ test("invalid config is rejected, empty config is fine", () => {
   assert.equal(stub.weather_entity, "weather.home");
 });
 
+test("show_advice: false shows only the weather now and the hour strip", () => {
+  const { model, wantedForecasts } = loadCard().module.exports;
+  const cfg = { ...CONFIG, show_advice: false };
+  const d = plain(model(mkHass(), cfg, fc(), NOW));
+  assert.equal(d.now.temp, "3°");
+  assert.equal(d.strip.length, 7);
+  assert.deepEqual(d.strip.map((s) => s.in), [false, false, false, false, false, false, false], "no window in bold");
+  assert.deepEqual(d.blocks, []);
+  assert.equal(d.section, "");
+  assert.equal(d.badge, "");
+  // also on a free day: no badge
+  assert.equal(plain(model(mkHass(), cfg, fc(), SAT(8))).badge, "");
+  // only the home forecasts are subscribed
+  assert.deepEqual(plain(wantedForecasts(mkHass(), cfg)), ["weather.home|hourly", "weather.home|daily"]);
+  // rendered card: no separator, no section, no blocks
+  const ctx = loadCard();
+  const card = new (ctx.customElements.get("house-weather-card"))();
+  card.setConfig(cfg);
+  card._forecasts = fc();
+  card.hass = mkHass();
+  const r = card.shadowRoot;
+  assert.ok(r.querySelector(".now"));
+  assert.equal(r.querySelectorAll(".h").length, 7);
+  assert.equal(r.querySelectorAll(".kid").length, 0);
+  assert.equal(r.querySelector(".sec"), null);
+  assert.equal(r.querySelector(".sep"), null);
+  assert.equal(card.getCardSize(), 4);
+});
+
 test("grid and layout options", () => {
   const ctx = loadCard();
   const card = new (ctx.customElements.get("house-weather-card"))();
@@ -590,6 +619,7 @@ test("editor maps kids to expandable groups and drops defaults", () => {
     kid0: { name: "Lena", kid_weather: "weather.school_a", kid_location: "Bensheim" },
     kid1: { name: "", kid_weather: "" },
     kid2: { name: "Mia", from: "08:00:00" },
+    show_advice: true,
     thresholds: { beanie: 8, scarf: 6, rain_probability: 40 },
   });
   const cfg = plain(ed.dispatched[0].detail.config);
@@ -604,4 +634,7 @@ test("editor maps kids to expandable groups and drops defaults", () => {
     thresholds: { scarf: 6 },
     type: "custom:house-weather-card",
   });
+  assert.ok(plain(ed._schema()).some((x) => x.name === "show_advice" && x.selector.boolean));
+  ed._onFormValue({ weather_entity: "weather.home", show_advice: false });
+  assert.equal(plain(ed.dispatched[1].detail.config).show_advice, false);
 });

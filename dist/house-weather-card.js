@@ -147,6 +147,7 @@ const STRINGS = {
     },
     editor: {
       weather_entity: "Wetter zu Hause",
+      show_advice: "„Was ziehe ich heute an?“ anzeigen",
       title: "Titel (optional)",
       location: "Ortsname",
       school_from: "Schule von",
@@ -230,6 +231,7 @@ const STRINGS = {
     },
     editor: {
       weather_entity: "Weather at home",
+      show_advice: "Show “What should I wear today?”",
       title: "Title (optional)",
       location: "Place name",
       school_from: "School from",
@@ -610,6 +612,7 @@ function wantedForecasts(hass, config) {
     if (supports(hass, home, FEATURE_HOURLY)) add(`${home}|hourly`);
     if (supports(hass, home, FEATURE_DAILY)) add(`${home}|daily`);
   }
+  if (config.show_advice === false) return out;
   list(config.kids).forEach((k) => {
     const id = (k && k.weather_entity) || home;
     if (!id) return;
@@ -792,6 +795,16 @@ function model(hass, config, forecasts, now) {
 
   const nb = nowBlock(hass, config, forecasts, now, t, lang);
   const homeLoc = config.location || t.home;
+
+  // Weather only: no advice blocks, no section, no window in the strip
+  if (config.show_advice === false) {
+    const out = { title: config.title || "", now: nb, strip: nb.hourly ? strip(nb.hourly, now, [0, 0], lang) : [], section: "", badge: "", blocks: [] };
+    if (out.now.hourly) {
+      out.now = { ...out.now };
+      delete out.now.hourly;
+    }
+    return out;
+  }
 
   let blocks;
   if (familyMode) {
@@ -984,6 +997,7 @@ class HouseWeatherCard extends HTMLElement {
   }
 
   getCardSize() {
+    if (this._config && this._config.show_advice === false) return 4;
     return 4 + 2 * Math.max(1, list(this._config && this._config.kids).length);
   }
 
@@ -1136,10 +1150,12 @@ class HouseWeatherCard extends HTMLElement {
       }
     }
 
-    card.appendChild(el("div", "sep"));
-    const sec = card.appendChild(el("div", "sec"));
-    sec.appendChild(el("span", "", data.section));
-    if (data.badge) sec.appendChild(el("span", "badge", data.badge));
+    if (data.section) {
+      card.appendChild(el("div", "sep"));
+      const sec = card.appendChild(el("div", "sec"));
+      sec.appendChild(el("span", "", data.section));
+      if (data.badge) sec.appendChild(el("span", "badge", data.badge));
+    }
 
     for (const b of data.blocks) {
       const kid = card.appendChild(el("div", "kid"));
@@ -1213,6 +1229,7 @@ class HouseWeatherCardEditor extends HTMLElement {
     const schema = [
       { name: "weather_entity", selector: weather },
       { type: "grid", name: "", schema: [{ name: "location", selector: { text: {} } }, { name: "title", selector: { text: {} } }] },
+      { name: "show_advice", selector: { boolean: {} } },
       { type: "grid", name: "", schema: [{ name: "school_from", selector: time }, { name: "school_to", selector: time }] },
     ];
     for (let i = 0; i < n; i++) {
@@ -1259,6 +1276,7 @@ class HouseWeatherCardEditor extends HTMLElement {
       if (data[k] === undefined) data[k] = DEFAULTS[k];
     });
     if (data.free_day_state === undefined) data.free_day_state = DEFAULTS.free_day_state;
+    if (data.show_advice === undefined) data.show_advice = true;
     list(this._config.kids).forEach((k, i) => {
       data[`kid${i}`] = { name: k.name, kid_location: k.location, kid_weather: k.weather_entity, from: k.from, to: k.to };
     });
@@ -1289,6 +1307,7 @@ class HouseWeatherCardEditor extends HTMLElement {
       if (config[k] !== undefined && parseTime(config[k]) === parseTime(DEFAULTS[k])) delete config[k];
     });
     if (config.free_day_state === DEFAULTS.free_day_state) delete config.free_day_state;
+    if (config.show_advice !== false) delete config.show_advice;
     if (config.thresholds) {
       const th = {};
       Object.keys(THRESHOLDS).forEach((k) => {
