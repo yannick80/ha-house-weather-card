@@ -13,7 +13,7 @@
 (function () {
 "use strict";
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 
 const DEFAULTS = {
   school_from: "07:00",

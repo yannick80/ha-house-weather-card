@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-08
+
 ### Added
 
 - `forecast: daily | none` (also a choice in the editor): instead of the hour
