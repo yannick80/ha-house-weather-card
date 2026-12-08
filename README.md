@@ -74,7 +74,7 @@ In HACS, add `https://github.com/yannick80/ha-house-weather-card` as a custom re
 ### Manual installation
 
 1. Download `house-weather-card.js` from the [latest release](https://github.com/yannick80/ha-house-weather-card/releases/latest) to `config/www/`.
-2. Under **Settings** > **Dashboards** > three dots > **Resources**, add `/local/house-weather-card.js?v=0.3.0` as **JavaScript module**.
+2. Under **Settings** > **Dashboards** > three dots > **Resources**, add `/local/house-weather-card.js?v=0.4.0` as **JavaScript module**.
 3. Reload the browser. Raise the `?v=` number after each update.
 <!-- ha-marketplace:exclude-end -->
 
@@ -93,6 +93,16 @@ kids:
   - name: Noah
     weather_entity: weather.darmstadt
     location: Darmstadt
+```
+
+### Weather only
+
+For a second dashboard without the clothing advice:
+
+```yaml
+type: custom:house-weather-card
+weather_entity: weather.home
+show_advice: false
 ```
 
 ## How the advice is made
@@ -120,6 +130,7 @@ During school hours, rain after school does not ask for an umbrella; once school
 | `weather_entity` | – | **Required.** Weather at home: the top of the card, the family block, and every child without their own weather entity |
 | `location` | *Home* / *Zuhause* | Name of the home location |
 | `title` | – | Optional title above the card |
+| `show_advice` | `true` | `false` shows only the weather now and the hour strip, without *What should I wear today?*, for example on a second dashboard. The children's options are then ignored. |
 | `kids` | – | List of children, see below. Without children the card always shows the family block. |
 | `school_from` / `school_to` | `07:00` / `16:00` | School hours for all children |
 | `free_day_entity` | – | Entity that says whether there is school today. Without it: Saturday and Sunday. |
