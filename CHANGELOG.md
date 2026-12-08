@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-08
+
 ### Added
 
 - `show_advice: false` (also a switch in the editor) hides *What should I

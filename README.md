@@ -74,7 +74,7 @@ In HACS, add `https://github.com/yannick80/ha-house-weather-card` as a custom re
 ### Manual installation
 
 1. Download `house-weather-card.js` from the [latest release](https://github.com/yannick80/ha-house-weather-card/releases/latest) to `config/www/`.
-2. Under **Settings** > **Dashboards** > three dots > **Resources**, add `/local/house-weather-card.js?v=0.3.0` as **JavaScript module**.
+2. Under **Settings** > **Dashboards** > three dots > **Resources**, add `/local/house-weather-card.js?v=0.4.0` as **JavaScript module**.
 3. Reload the browser. Raise the `?v=` number after each update.
 <!-- ha-marketplace:exclude-end -->
 
