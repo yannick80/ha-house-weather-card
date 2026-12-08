@@ -49,6 +49,8 @@ const FEATURE_HOURLY = 2;
 const HOUR = 3600000;
 const STRIP_SLOTS = 7;
 const STRIP_STEP = 2;
+const DAY_SLOTS = 5;
+const FORECAST_MODES = ["hourly", "daily", "none"];
 const MAX_KIDS = 6;
 // After the window: advice for this hour and the next ones
 const NOW_HOURS = 3;
@@ -99,6 +101,7 @@ const STRINGS = {
     free: "Schulfrei",
     family: "Familie",
     home: "Zuhause",
+    today: "Heute",
     feels: "gefühlt {v}",
     rain_pct: "Regen {v} %",
     rain_mm: "Regen {v}",
@@ -148,6 +151,10 @@ const STRINGS = {
     editor: {
       weather_entity: "Wetter zu Hause",
       show_advice: "„Was ziehe ich heute an?“ anzeigen",
+      forecast: "Vorhersage unter dem aktuellen Wetter",
+      forecast_hourly: "Stunden",
+      forecast_daily: "5 Tage",
+      forecast_none: "Keine",
       title: "Titel (optional)",
       location: "Ortsname",
       school_from: "Schule von",
@@ -183,6 +190,7 @@ const STRINGS = {
     free: "No school",
     family: "Family",
     home: "Home",
+    today: "Today",
     feels: "feels like {v}",
     rain_pct: "rain {v} %",
     rain_mm: "rain {v}",
@@ -232,6 +240,10 @@ const STRINGS = {
     editor: {
       weather_entity: "Weather at home",
       show_advice: "Show “What should I wear today?”",
+      forecast: "Forecast below the weather now",
+      forecast_hourly: "Hours",
+      forecast_daily: "5 days",
+      forecast_none: "None",
       title: "Title (optional)",
       location: "Place name",
       school_from: "School from",
@@ -697,6 +709,7 @@ function nowBlock(hass, config, forecasts, now, t, lang) {
     hi: isFinite(hi) ? deg(hi) : "",
     lo: isFinite(lo) ? deg(lo) : "",
     hourly,
+    daily: daily.filter((d) => d.t + 24 * HOUR > now),
   };
 }
 
@@ -725,6 +738,100 @@ function strip(hourly, now, win, lang) {
       slot.rain = "";
     }
     out.push(slot);
+  }
+  return out;
+}
+
+function forecastMode(config) {
+  return FORECAST_MODES.indexOf(config.forecast) >= 0 ? config.forecast : "hourly";
+}
+
+function dayLabel(t, now, lang, tr) {
+  if (sameDay(t, now)) return tr.today;
+  try {
+    return new Date(t).toLocaleDateString(lang, { weekday: "short" }).replace(/\.$/, "");
+  } catch (e) {
+    return ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][new Date(t).getDay()];
+  }
+}
+
+// Daily entries from today on; without a daily forecast made from the hours
+function dayList(daily, hourly, now) {
+  const today = at(now, 0);
+  const fromDaily = daily.filter((d) => d.t >= today || sameDay(d.t, now));
+  if (fromDaily.length) return fromDaily.map((d) => ({ t: d.t, cond: d.cond, hi: d.temp, lo: d.low, pop: d.pop, precip: d.precip }));
+  const byDay = {};
+  const order = [];
+  hourly.forEach((h) => {
+    const k = dayKey(h.t);
+    if (!byDay[k]) {
+      byDay[k] = [];
+      order.push(k);
+    }
+    byDay[k].push(h);
+  });
+  return order.map((k) => {
+    const hs = byDay[k];
+    const temps = hs.map((h) => h.temp).filter((v) => v !== undefined);
+    const pops = hs.map((h) => h.pop).filter((v) => v !== undefined);
+    const mms = hs.map((h) => h.precip).filter((v) => v !== undefined);
+    // the condition around noon tells the day best
+    const noon = hs.filter((h) => new Date(h.t).getHours() >= 12)[0] || hs[hs.length - 1];
+    return {
+      t: hs[0].t,
+      cond: noon.cond,
+      hi: temps.length ? Math.max.apply(null, temps) : undefined,
+      lo: temps.length ? Math.min.apply(null, temps) : undefined,
+      pop: pops.length ? Math.max.apply(null, pops) : undefined,
+      precip: mms.length ? mms.reduce((x, y) => x + y, 0) : undefined,
+    };
+  });
+}
+
+function days(daily, hourly, now, lang, tr) {
+  return dayList(daily, hourly, now)
+    .slice(0, DAY_SLOTS)
+    .map((d) => {
+      let rain = "";
+      let dry = false;
+      if (d.pop !== undefined) {
+        rain = `${Math.round(d.pop)} %`;
+        dry = Math.round(d.pop) === 0;
+      } else if (d.precip !== undefined) {
+        rain = `${decimal(d.precip, lang)} mm`;
+        dry = d.precip < 0.1;
+      }
+      return {
+        label: dayLabel(d.t, now, lang, tr),
+        icon: condIcon(d.cond, false),
+        hi: d.hi !== undefined ? deg(d.hi) : "",
+        lo: d.lo !== undefined ? deg(d.lo) : "",
+        rain,
+        dry,
+      };
+    });
+}
+
+// Hour strip or days below the weather now, as configured
+function below(nb, config, now, win, lang, tr) {
+  const mode = forecastMode(config);
+  const out = { strip: [], days: [] };
+  if (!nb.hourly) return out;
+  if (mode === "hourly") out.strip = strip(nb.hourly, now, win, lang);
+  if (mode === "daily") out.days = days(nb.daily, nb.hourly, now, lang, tr);
+  return out;
+}
+
+function cleanNow(nb, config) {
+  if (!nb.hourly) return nb;
+  const out = { ...nb };
+  delete out.hourly;
+  delete out.daily;
+  // the today column already says high and low
+  if (forecastMode(config) === "daily") {
+    out.hi = "";
+    out.lo = "";
+    if (config.show_advice === false) out.loc = "";
   }
   return out;
 }
@@ -798,12 +905,8 @@ function model(hass, config, forecasts, now) {
 
   // Weather only: no advice blocks, no section, no window in the strip
   if (config.show_advice === false) {
-    const out = { title: config.title || "", now: nb, strip: nb.hourly ? strip(nb.hourly, now, [0, 0], lang) : [], section: "", badge: "", blocks: [] };
-    if (out.now.hourly) {
-      out.now = { ...out.now };
-      delete out.now.hourly;
-    }
-    return out;
+    const b = below(nb, config, now, [0, 0], lang, t);
+    return { title: config.title || "", now: cleanNow(nb, config), strip: b.strip, days: b.days, section: "", badge: "", blocks: [] };
   }
 
   let blocks;
@@ -840,19 +943,16 @@ function model(hass, config, forecasts, now) {
   const first = familyMode ? { from: famFrom, to: famTo } : { from: parseTime(kids[0].from, schoolFrom), to: parseTime(kids[0].to, schoolTo) };
   const w = adviceWindow(now, first);
   const win = [w.from, w.to];
-  const out = {
+  const b = below(nb, config, now, win, lang, t);
+  return {
     title: config.title || "",
-    now: nb,
-    strip: nb.hourly ? strip(nb.hourly, now, win, lang) : [],
+    now: cleanNow(nb, config),
+    strip: b.strip,
+    days: b.days,
     section: familyMode ? t.family_today : t.kids_today,
     badge: free ? t.free : "",
     blocks,
   };
-  if (out.now.hourly) {
-    out.now = { ...out.now };
-    delete out.now.hourly;
-  }
-  return out;
 }
 
 // ------------------------------------------------------------ DOM helpers
@@ -907,6 +1007,16 @@ const STYLE = `
   .h .bar { height: 3px; margin: 4px 6px 2px; border-radius: 2px; background: rgba(127,127,127,0.15); position: relative; overflow: hidden; }
   .h .bar span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--hw-rain); }
   .h .p { font-size: 10px; color: var(--hw-rain); min-height: 12px; }
+  .days { display: flex; justify-content: space-between; margin: 10px -4px 2px; }
+  .d { flex: 1 1 0; min-width: 0; text-align: center; font-size: 12px; color: var(--primary-text-color); }
+  .d .t { color: var(--secondary-text-color); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .d .mid { display: flex; align-items: center; justify-content: center; margin: 2px 0 1px; }
+  .d ha-icon { --mdc-icon-size: 24px; color: var(--secondary-text-color); margin-right: 4px; flex: none; }
+  .d .mm { text-align: left; line-height: 13px; }
+  .d .hi { display: block; font-size: 13px; }
+  .d .lo { display: block; font-size: 12px; color: var(--secondary-text-color); }
+  .d .p { font-size: 11px; color: var(--hw-rain); min-height: 13px; white-space: nowrap; }
+  .d .p.dry { color: var(--secondary-text-color); opacity: 0.7; }
   .sep { border-top: 1px solid var(--divider-color); margin: 10px 0 8px; }
   .sec { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--secondary-text-color); margin-bottom: 4px; }
   .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: rgba(127,127,127,0.15); color: var(--secondary-text-color); }
@@ -974,6 +1084,9 @@ class HouseWeatherCard extends HTMLElement {
         throw new Error(`'kids' entry ${i + 1}: 'weather_entity' must be a weather entity`);
       }
     });
+    if (config.forecast !== undefined && config.forecast !== null && FORECAST_MODES.indexOf(config.forecast) < 0) {
+      throw new Error("'forecast' must be hourly, daily or none");
+    }
     if (config.thresholds !== undefined && config.thresholds !== null && typeof config.thresholds !== "object") {
       throw new Error("'thresholds' must be a mapping");
     }
@@ -997,7 +1110,7 @@ class HouseWeatherCard extends HTMLElement {
   }
 
   getCardSize() {
-    if (this._config && this._config.show_advice === false) return 4;
+    if (this._config && this._config.show_advice === false) return forecastMode(this._config) === "none" ? 2 : 3 + (forecastMode(this._config) === "hourly" ? 1 : 0);
     return 4 + 2 * Math.max(1, list(this._config && this._config.kids).length);
   }
 
@@ -1129,10 +1242,12 @@ class HouseWeatherCard extends HTMLElement {
       main.appendChild(el("div", "now-temp", n.temp));
       main.appendChild(el("div", "now-cond", n.cond));
       if (n.meta) main.appendChild(el("div", "now-meta", n.meta));
-      const side = now.appendChild(el("div", "now-side"));
-      side.appendChild(el("div", "loc", n.loc));
-      if (n.hi) side.appendChild(el("span", "hi", `↑ ${n.hi}`));
-      if (n.lo) side.appendChild(el("span", "lo", `↓ ${n.lo}`));
+      if (n.loc || n.hi || n.lo) {
+        const side = now.appendChild(el("div", "now-side"));
+        if (n.loc) side.appendChild(el("div", "loc", n.loc));
+        if (n.hi) side.appendChild(el("span", "hi", `↑ ${n.hi}`));
+        if (n.lo) side.appendChild(el("span", "lo", `↓ ${n.lo}`));
+      }
       now.addEventListener("click", () => this._moreInfo(n.entity));
     }
 
@@ -1147,6 +1262,20 @@ class HouseWeatherCard extends HTMLElement {
         const fill = bar.appendChild(el("span"));
         fill.style.setProperty("width", `${s.bar}%`);
         h.appendChild(el("div", "p", s.rain));
+      }
+    }
+
+    if (data.days && data.days.length) {
+      const ds = card.appendChild(el("div", "days"));
+      for (const d of data.days) {
+        const c = ds.appendChild(el("div", "d"));
+        c.appendChild(el("div", "t", d.label));
+        const mid = c.appendChild(el("div", "mid"));
+        mid.appendChild(icon(d.icon));
+        const mm = mid.appendChild(el("div", "mm"));
+        mm.appendChild(el("span", "hi", d.hi));
+        mm.appendChild(el("span", "lo", d.lo));
+        c.appendChild(el("div", d.dry ? "p dry" : "p", d.rain));
       }
     }
 
@@ -1229,6 +1358,10 @@ class HouseWeatherCardEditor extends HTMLElement {
     const schema = [
       { name: "weather_entity", selector: weather },
       { type: "grid", name: "", schema: [{ name: "location", selector: { text: {} } }, { name: "title", selector: { text: {} } }] },
+      {
+        name: "forecast",
+        selector: { select: { mode: "dropdown", options: FORECAST_MODES.map((m) => ({ value: m, label: t[`forecast_${m}`] })) } },
+      },
       { name: "show_advice", selector: { boolean: {} } },
       { type: "grid", name: "", schema: [{ name: "school_from", selector: time }, { name: "school_to", selector: time }] },
     ];
@@ -1277,6 +1410,7 @@ class HouseWeatherCardEditor extends HTMLElement {
     });
     if (data.free_day_state === undefined) data.free_day_state = DEFAULTS.free_day_state;
     if (data.show_advice === undefined) data.show_advice = true;
+    if (data.forecast === undefined) data.forecast = "hourly";
     list(this._config.kids).forEach((k, i) => {
       data[`kid${i}`] = { name: k.name, kid_location: k.location, kid_weather: k.weather_entity, from: k.from, to: k.to };
     });
@@ -1308,6 +1442,7 @@ class HouseWeatherCardEditor extends HTMLElement {
     });
     if (config.free_day_state === DEFAULTS.free_day_state) delete config.free_day_state;
     if (config.show_advice !== false) delete config.show_advice;
+    if (FORECAST_MODES.indexOf(config.forecast) <= 0) delete config.forecast;
     if (config.thresholds) {
       const th = {};
       Object.keys(THRESHOLDS).forEach((k) => {
@@ -1353,6 +1488,7 @@ if (typeof module !== "undefined" && module && module.exports) {
     advise: advise,
     hourOf: hourOf,
     isFreeDay: isFreeDay,
+    days: days,
     model: model,
     parseTime: parseTime,
     sentence: sentence,

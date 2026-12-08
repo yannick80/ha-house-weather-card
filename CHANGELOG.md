@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- `forecast: daily | none` (also a choice in the editor): instead of the hour
+  strip, a narrower row of the next five days with icon, high, low and chance
+  of rain, or nothing below the weather now. Default stays `hourly`.
+
 ## 0.4.0 - 2026-12-08
 
 ### Added

@@ -105,6 +105,15 @@ weather_entity: weather.home
 show_advice: false
 ```
 
+On a small wall display, `forecast: daily` replaces the hour strip with a narrower row of the next five days (icon, high, low, chance of rain); `forecast: none` leaves only the weather now:
+
+```yaml
+type: custom:house-weather-card
+weather_entity: weather.home
+show_advice: false
+forecast: daily
+```
+
 ## How the advice is made
 
 The card takes every forecast hour between the start and the end of school (default 7:00 to 16:00) at the school's location and looks at the **lowest feels-like temperature**. Without an apparent temperature in the forecast, the card works it out from temperature and wind (wind chill).
@@ -131,6 +140,7 @@ During school hours, rain after school does not ask for an umbrella; once school
 | `location` | *Home* / *Zuhause* | Name of the home location |
 | `title` | – | Optional title above the card |
 | `show_advice` | `true` | `false` shows only the weather now and the hour strip, without *What should I wear today?*, for example on a second dashboard. The children's options are then ignored. |
+| `forecast` | `hourly` | What is shown below the weather now: `hourly` (hour strip), `daily` (the next five days with icon, high, low and chance of rain; without a daily forecast the days are made from the hours) or `none`. With `daily` the today column replaces *↑ high ↓ low* beside the weather now. |
 | `kids` | – | List of children, see below. Without children the card always shows the family block. |
 | `school_from` / `school_to` | `07:00` / `16:00` | School hours for all children |
 | `free_day_entity` | – | Entity that says whether there is school today. Without it: Saturday and Sunday. |
