@@ -638,3 +638,99 @@ test("editor maps kids to expandable groups and drops defaults", () => {
   ed._onFormValue({ weather_entity: "weather.home", show_advice: false });
   assert.equal(plain(ed.dispatched[1].detail.config).show_advice, false);
 });
+
+// ------------------------------------------------------------ forecast option
+
+const DAILY5 = () => [
+  [FRI(0), 6, 1, 80, "rainy"], [SAT(0), 4, 0, 30, "cloudy"], [SAT(24), 2, -2, 65, "snowy-rainy"],
+  [SAT(48), 5, -1, 10, "partlycloudy"], [SAT(72), 6, -3, 0, "sunny"], [SAT(96), 7, 0, 5, "sunny"],
+].map(([t, temperature, templow, pop, condition]) => ({
+  datetime: new Date(t).toISOString(), temperature, templow, precipitation_probability: pop, condition,
+}));
+
+test("forecast: daily shows five days instead of the hour strip", () => {
+  const { model } = loadCard().module.exports;
+  const cfg = { weather_entity: "weather.home", show_advice: false, forecast: "daily" };
+  const d = plain(model(mkHass(), cfg, fc({ "weather.home|daily": DAILY5() }), NOW));
+  assert.deepEqual(d.strip, []);
+  assert.equal(d.days.length, 5);
+  assert.deepEqual(d.days[0], { label: "Heute", icon: "mdi:weather-rainy", hi: "6°", lo: "1°", rain: "80 %", dry: false });
+  assert.equal(d.days[1].label, "Sa");
+  assert.equal(d.days[2].icon, "mdi:weather-snowy-rainy");
+  assert.equal(d.days[2].lo, "−2°");
+  assert.equal(d.days[4].rain, "0 %");
+  assert.equal(d.days[4].dry, true);
+  // high and low stand in the today column, not beside the weather now
+  assert.equal(d.now.hi, "");
+  assert.equal(d.now.lo, "");
+  assert.equal(d.now.loc, "");
+  assert.equal(d.now.daily, undefined);
+  // English weekday
+  const en = plain(model(mkHass({ lang: "en" }), cfg, fc({ "weather.home|daily": DAILY5() }), NOW));
+  assert.deepEqual(en.days.map((x) => x.label), ["Today", "Sat", "Sun", "Mon", "Tue"]);
+});
+
+test("forecast: daily skips past days and works with advice", () => {
+  const { model } = loadCard().module.exports;
+  const past = [{ datetime: new Date(FRI(0) - 24 * 3600000).toISOString(), temperature: 9, templow: 5, condition: "sunny" }];
+  const d = plain(model(mkHass(), { ...CONFIG, forecast: "daily" }, fc({ "weather.home|daily": past.concat(DAILY5()) }), NOW));
+  assert.equal(d.days[0].label, "Heute");
+  assert.equal(d.days[0].hi, "6°");
+  assert.equal(d.blocks.length, 2, "advice blocks stay");
+  assert.equal(d.now.loc, "Zuhause", "location stays with advice");
+});
+
+test("forecast: daily without a daily forecast is made from the hours", () => {
+  const { model } = loadCard().module.exports;
+  const cfg = { weather_entity: "weather.home", show_advice: false, forecast: "daily" };
+  const d = plain(model(mkHass(), cfg, { "weather.home|hourly": COLD_WET() }, NOW));
+  assert.equal(d.days.length, 1);
+  assert.deepEqual(d.days[0], { label: "Heute", icon: "mdi:weather-cloudy", hi: "6°", lo: "1°", rain: "90 %", dry: false });
+});
+
+test("forecast: none shows only the weather now", () => {
+  const { model } = loadCard().module.exports;
+  const cfg = { weather_entity: "weather.home", show_advice: false, forecast: "none" };
+  const d = plain(model(mkHass(), cfg, fc(), NOW));
+  assert.deepEqual(d.strip, []);
+  assert.deepEqual(d.days, []);
+  assert.equal(d.now.hi, "6°", "high and low stay beside the weather now");
+  const ctx = loadCard();
+  const card = new (ctx.customElements.get("house-weather-card"))();
+  card.setConfig(cfg);
+  card._forecasts = fc();
+  card.hass = mkHass();
+  assert.equal(card.shadowRoot.querySelectorAll(".h").length, 0);
+  assert.equal(card.shadowRoot.querySelectorAll(".d").length, 0);
+  assert.equal(card.getCardSize(), 2);
+});
+
+test("forecast: daily renders day columns and the default stays hourly", () => {
+  const ctx = loadCard();
+  const card = new (ctx.customElements.get("house-weather-card"))();
+  card.setConfig({ weather_entity: "weather.home", show_advice: false, forecast: "daily" });
+  card._forecasts = fc({ "weather.home|daily": DAILY5() });
+  card.hass = mkHass();
+  const r = card.shadowRoot;
+  assert.equal(r.querySelectorAll(".d").length, 5);
+  assert.equal(r.querySelectorAll(".h").length, 0);
+  assert.equal(r.querySelector(".now-side"), null);
+  assert.equal(r.querySelectorAll(".p.dry").length, 1);
+  assert.equal(card.getCardSize(), 3);
+  const { model } = ctx.module.exports;
+  assert.equal(plain(model(mkHass(), CONFIG, fc(), NOW)).strip.length, 7);
+  assert.throws(() => card.setConfig({ forecast: "weekly" }), /hourly, daily or none/);
+});
+
+test("editor offers the forecast choice and drops the default", () => {
+  const ctx = loadCard();
+  const ed = new (ctx.customElements.get("house-weather-card-editor"))();
+  ed.setConfig({ type: "custom:house-weather-card", weather_entity: "weather.home" });
+  ed._hass = mkHass();
+  const f = plain(ed._schema()).filter((x) => x.name === "forecast")[0];
+  assert.deepEqual(f.selector.select.options.map((o) => o.label), ["Stunden", "5 Tage", "Keine"]);
+  ed._onFormValue({ weather_entity: "weather.home", forecast: "hourly" });
+  assert.equal(plain(ed.dispatched[0].detail.config).forecast, undefined);
+  ed._onFormValue({ weather_entity: "weather.home", forecast: "daily" });
+  assert.equal(plain(ed.dispatched[1].detail.config).forecast, "daily");
+});
