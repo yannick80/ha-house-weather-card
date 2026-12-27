@@ -52,6 +52,9 @@ README.md, CHANGELOG.md, LICENSE
   over, the block shows the advice for now (`NOW_HOURS` from the current
   hour), with "now" instead of the hours. The day changes at midnight,
   nothing else. No cache.
+- Clock (`show_clock`): the time is not part of the model or the signature; a
+  new minute changes only the `.clock` text. Updates run right after the full
+  minute (`_schedule`).
 - All logic (`model`, `advise`, `sentence`, `hourOf`, `isFreeDay`,
   `wantedForecasts`, …) is DOM-free and exported through the test hook.
 - No silent empty card: missing entity, loading and "no forecast" are

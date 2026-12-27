@@ -16,7 +16,7 @@ A Home Assistant dashboard card for leaving the house: today's weather at home, 
 
 On weekends and holidays the card shows one block for the whole family instead, from the weather at home. It replaces the built-in weather forecast card on a "leaving the house" dashboard.
 
-![The card in light and dark theme: a cold and wet school morning with hat, scarf, gloves, winter coat and umbrella for both children, a spring day with only a jacket, and a frosty day without school with one family block](docs/preview.png)
+![The card in light and dark theme: a cold and wet school morning with hat, scarf, gloves, winter coat and umbrella for both children, a spring day with only a jacket, a frosty day without school with one family block, and the weather only with five days and the clock](docs/preview.png)
 
 <!-- ha-marketplace:exclude-start -->
 **Contents:**
@@ -35,6 +35,7 @@ On weekends and holidays the card shows one block for the whole family instead, 
 | Part | Shows |
 |---|---|
 | **Weather now** | Condition, temperature, feels like, chance of rain in the next hour, wind, today's high and low at home |
+| **Clock** | With `show_clock: true`: the time in the top right corner, sunrise and sunset below it |
 | **Hour strip** | The next 14 hours in 2-hour steps: symbol, temperature, chance of rain. School hours (or the family window) are in bold. |
 | **One block per child** | Name, school location and hours, a sentence like *Cold and wet – hat and scarf on, take an umbrella!*, the tiles, and the reason: *Way to school 1° (feels like −2°) · max. 5° · rain 90 % at 10 AM* |
 | **No school** | Badge *No school* and one *Family* block from the weather at home, 9 am to 7 pm |
@@ -74,7 +75,7 @@ In HACS, add `https://github.com/yannick80/ha-house-weather-card` as a custom re
 ### Manual installation
 
 1. Download `house-weather-card.js` from the [latest release](https://github.com/yannick80/ha-house-weather-card/releases/latest) to `config/www/`.
-2. Under **Settings** > **Dashboards** > three dots > **Resources**, add `/local/house-weather-card.js?v=0.4.0` as **JavaScript module**.
+2. Under **Settings** > **Dashboards** > three dots > **Resources**, add `/local/house-weather-card.js?v=0.5.0` as **JavaScript module**.
 3. Reload the browser. Raise the `?v=` number after each update.
 <!-- ha-marketplace:exclude-end -->
 
@@ -140,6 +141,7 @@ During school hours, rain after school does not ask for an umbrella; once school
 | `location` | *Home* / *Zuhause* | Name of the home location |
 | `title` | – | Optional title above the card |
 | `show_advice` | `true` | `false` shows only the weather now and the hour strip, without *What should I wear today?*, for example on a second dashboard. The children's options are then ignored. |
+| `show_clock` | `false` | `true` shows the time in the top right corner with the next sunrise and sunset (from `sun.sun`) below it. High and low move beside the temperature, the home location is not shown. 12 or 24 hours as in your Home Assistant profile. |
 | `forecast` | `hourly` | What is shown below the weather now: `hourly` (hour strip), `daily` (the next five days with icon, high, low and chance of rain; without a daily forecast the days are made from the hours) or `none`. With `daily` the today column replaces *↑ high ↓ low* beside the weather now. |
 | `kids` | – | List of children, see below. Without children the card always shows the family block. |
 | `school_from` / `school_to` | `07:00` / `16:00` | School hours for all children |

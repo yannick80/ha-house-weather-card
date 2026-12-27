@@ -734,3 +734,99 @@ test("editor offers the forecast choice and drops the default", () => {
   ed._onFormValue({ weather_entity: "weather.home", forecast: "daily" });
   assert.equal(plain(ed.dispatched[1].detail.config).forecast, "daily");
 });
+
+// ------------------------------------------------------------ clock
+
+const SUN = () => ({ "sun.sun": { state: "below_horizon", attributes: {
+  next_rising: new Date(FRI(7, 56)).toISOString(), next_setting: new Date(FRI(16, 27)).toISOString(),
+} } });
+const CLOCK_CFG = { ...CONFIG, show_clock: true };
+
+function clockCard(cfg = CLOCK_CFG, hass = mkHass({ states: SUN() }), extra = {}) {
+  const ctx = loadCard(extra);
+  const card = new (ctx.customElements.get("house-weather-card"))();
+  card.setConfig(cfg);
+  card._forecasts = fc();
+  card.hass = hass;
+  return { ctx, card, r: card.shadowRoot };
+}
+
+test("time format follows the Home Assistant profile, then the language", () => {
+  const { timeText } = loadCard().module.exports;
+  const hass = (language, time_format) => ({ language, locale: { language, time_format } });
+  assert.equal(timeText(FRI(7, 5), hass("de", "language")), "7:05");
+  assert.equal(timeText(FRI(16, 27), hass("de")), "16:27");
+  assert.equal(timeText(FRI(0, 3), hass("de", "24")), "0:03");
+  assert.equal(timeText(FRI(16, 27), hass("en", "language")), "4:27 PM");
+  assert.equal(timeText(FRI(16, 27), hass("en", "24")), "16:27");
+  assert.equal(timeText(FRI(0, 3), hass("de", "12")), "12:03 AM");
+  assert.equal(timeText(FRI(12, 0), hass("de", "12")), "12:00 PM");
+});
+
+test("show_clock: clock and sun times top right, high and low beside the temperature", () => {
+  const { r } = clockCard();
+  assert.equal(r.querySelector(".clock").textContent, "6:50");
+  assert.deepEqual(r.querySelectorAll(".sun-time").map((e) => e.textContent), ["7:56", "16:27"]);
+  assert.deepEqual(r.querySelector(".sun-times").querySelectorAll("ha-icon").map((e) => e.getAttribute("icon")),
+    ["mdi:weather-sunset-up", "mdi:weather-sunset-down"]);
+  assert.equal(r.querySelector(".now-main").querySelector(".hi").textContent, "↑ 6°");
+  assert.equal(r.querySelector(".now-main").querySelector(".lo").textContent, "↓ 1°");
+  assert.equal(r.querySelector(".now-side").querySelector(".hi"), null);
+  assert.equal(r.querySelector(".loc"), null, "no place name while the clock is on");
+});
+
+test("the clock is off by default and the old corner stays", () => {
+  const { r } = clockCard(CONFIG);
+  assert.equal(r.querySelector(".clock"), null);
+  assert.equal(r.querySelector(".sun-times"), null);
+  assert.equal(r.querySelector(".loc").textContent, "Zuhause");
+  assert.equal(r.querySelector(".now-side").querySelector(".hi").textContent, "↑ 6°");
+});
+
+test("without sun.sun or with broken times only the clock shows", () => {
+  assert.equal(clockCard(CLOCK_CFG, mkHass()).r.querySelector(".clock").textContent, "6:50");
+  assert.equal(clockCard(CLOCK_CFG, mkHass()).r.querySelector(".sun-times"), null);
+  const bad = mkHass({ states: { "sun.sun": { state: "unavailable", attributes: { next_rising: "x" } } } });
+  assert.equal(clockCard(CLOCK_CFG, bad).r.querySelector(".sun-times"), null);
+});
+
+test("the clock also shows with forecast: daily and without advice", () => {
+  const { r } = clockCard({ weather_entity: "weather.home", show_advice: false, forecast: "daily", show_clock: true });
+  assert.equal(r.querySelector(".clock").textContent, "6:50");
+  assert.equal(r.querySelector(".now").querySelector(".hi"), null, "the today column has high and low");
+});
+
+test("the clock ticks on the minute and only its text changes", () => {
+  const timers = [];
+  const { ctx, card, r } = clockCard(CLOCK_CFG, undefined, {
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+  });
+  ctx.__now = FRI(6, 50) + 42000;
+  card.connectedCallback();
+  assert.ok(timers[0].ms >= 18000 && timers[0].ms < 19000, `next minute, not ${timers[0].ms} ms`);
+  const el = r.querySelector(".clock");
+  ctx.__now = FRI(6, 51) + 50;
+  timers[0].fn();
+  assert.equal(r.querySelector(".clock"), el, "the card was not rebuilt");
+  assert.equal(el.textContent, "6:51");
+  assert.equal(timers.length, 2, "the next tick is scheduled");
+});
+
+test("a card that comes back on screen shows the right time at once", () => {
+  const { ctx, card, r } = clockCard();
+  ctx.__now = FRI(7, 30);
+  card.connectedCallback();
+  assert.equal(r.querySelector(".clock").textContent, "7:30");
+});
+
+test("editor offers the clock switch and drops the default", () => {
+  const ctx = loadCard();
+  const ed = new (ctx.customElements.get("house-weather-card-editor"))();
+  ed.setConfig({ weather_entity: "weather.home" });
+  ed._hass = mkHass();
+  assert.ok(plain(ed._schema()).some((x) => x.name === "show_clock" && x.selector.boolean));
+  ed._onFormValue({ weather_entity: "weather.home", show_clock: true });
+  assert.equal(plain(ed.dispatched[0].detail.config).show_clock, true);
+  ed._onFormValue({ weather_entity: "weather.home", show_clock: false });
+  assert.equal("show_clock" in plain(ed.dispatched[1].detail.config), false);
+});
