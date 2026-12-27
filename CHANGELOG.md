@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-27
+
 ### Added
 
 - `show_clock: true` (also a switch in the editor): the time in the top right
