@@ -97,7 +97,9 @@
       },
     });
     const daily = (rows) => [{ datetime: new Date(2026, 10, 27).toISOString(), temperature: Math.max(...rows.map((r) => r.temperature)),
-      templow: Math.min(...rows.map((r) => r.temperature)) - 2, condition: rows[0].condition }];
+      templow: Math.min(...rows.map((r) => r.temperature)) - 2, condition: rows[0].condition, precipitation_probability: Math.max(...rows.map((r) => r.precipitation_probability)) },
+      ...[[4, 0, 30, "cloudy"], [2, -2, 65, "snowy-rainy"], [5, -1, 10, "partlycloudy"], [6, -3, 0, "sunny"]].map(([temperature, templow, precipitation_probability, condition], i) => ({
+        datetime: new Date(2026, 10, 28 + i).toISOString(), temperature, templow, precipitation_probability, condition }))];
     // school forecasts end at 16:00; later hours come from home
     const pad = (rows) => (rows ? rows.concat(data.home.slice(rows.length)) : data.home);
     const forecasts = {
@@ -112,6 +114,7 @@
         "weather.school_a": w("Bensheim", (data.a || data.home)[0]),
         "weather.school_b": w("Darmstadt", (data.b || data.home)[0]),
         "binary_sensor.schulfrei": { state: opts.free ? "on" : "off", attributes: {} },
+        "sun.sun": { state: "below_horizon", attributes: { next_rising: new Date(2026, 10, 27, 7, 56).toISOString(), next_setting: new Date(2026, 10, 27, 16, 27).toISOString() } },
       },
       connection: {
         subscribeMessage(cb, msg) {
@@ -133,8 +136,8 @@
   };
 
   const T = lang === "de"
-    ? { cold: "Hell · Sektion · Freitag 7:05, kalt und nass", spring: "Hell · Sektion · ein Frühlingstag", darkCold: "Dunkel · Handy · gleicher Morgen", free: "Dunkel · Handy · schulfrei" }
-    : { cold: "Light · section · Friday 7:05, cold and wet", spring: "Light · section · a spring day", darkCold: "Dark · phone · same morning", free: "Dark · phone · no school" };
+    ? { cold: "Hell · Sektion · Freitag 7:05, kalt und nass", spring: "Hell · Sektion · ein Frühlingstag", darkCold: "Dunkel · Handy · gleicher Morgen", free: "Dunkel · Handy · schulfrei", days: "Dunkel · Handy · nur Wetter, fünf Tage" }
+    : { cold: "Light · section · Friday 7:05, cold and wet", spring: "Light · section · a spring day", darkCold: "Dark · phone · same morning", free: "Dark · phone · no school", days: "Dark · phone · weather only, five days" };
 
   function column(cls, cards) {
     const col = document.createElement("div");
@@ -144,14 +147,15 @@
       h.textContent = title;
       col.appendChild(h);
       const card = document.createElement("house-weather-card");
-      card.setConfig(CONFIG);
+      card.setConfig({ ...CONFIG, ...(opts && opts.config) });
       col.appendChild(card);
       card.hass = hass(data, NOW, { ...opts, dark: cls.indexOf("dark") >= 0 });
     }
     document.body.appendChild(col);
   }
-  column("light wide", [[T.cold, COLD], [T.spring, SPRING]]);
-  column("dark phone", [[T.darkCold, COLD], [T.free, FROST, { free: true }]]);
+  column("light wide", [[T.cold, COLD, { config: { show_clock: true } }], [T.spring, SPRING]]);
+  column("dark phone", [[T.darkCold, COLD, { config: { show_clock: true } }], [T.free, FROST, { free: true }],
+    [T.days, COLD, { config: { show_clock: true, show_advice: false, forecast: "daily" } }]]);
 </script>
 </body>
 </html>

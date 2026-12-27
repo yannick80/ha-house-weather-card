@@ -151,6 +151,7 @@ const STRINGS = {
     editor: {
       weather_entity: "Wetter zu Hause",
       show_advice: "„Was ziehe ich heute an?“ anzeigen",
+      show_clock: "Uhrzeit, Sonnenauf- und -untergang anzeigen",
       forecast: "Vorhersage unter dem aktuellen Wetter",
       forecast_hourly: "Stunden",
       forecast_daily: "5 Tage",
@@ -240,6 +241,7 @@ const STRINGS = {
     editor: {
       weather_entity: "Weather at home",
       show_advice: "Show “What should I wear today?”",
+      show_clock: "Show the time, sunrise and sunset",
       forecast: "Forecast below the weather now",
       forecast_hourly: "Hours",
       forecast_daily: "5 days",
@@ -436,6 +438,38 @@ function clock(minutes, lang) {
   if (lang.indexOf("de") === 0) return m ? `${h}:${m < 10 ? "0" : ""}${m}` : String(h);
   const h12 = h % 12 || 12;
   return `${h12}${m ? `:${m < 10 ? "0" : ""}${m}` : ""} ${h < 12 || h === 24 ? "am" : "pm"}`;
+}
+
+// 12 or 24 hours as set in the Home Assistant profile ("language", "system", "12", "24")
+function usesAmPm(hass) {
+  const f = String((hass && hass.locale && hass.locale.time_format) || "language");
+  if (f === "12") return true;
+  if (f === "24") return false;
+  try {
+    return !!new Intl.DateTimeFormat(f === "system" ? undefined : langOf(hass), { hour: "numeric" }).resolvedOptions().hour12;
+  } catch (e) {
+    return false;
+  }
+}
+
+// "7:05", "16:27" or "4:27 PM"
+function timeText(ms, hass) {
+  const d = new Date(ms);
+  const h = d.getHours();
+  const m = d.getMinutes();
+  const mm = `${m < 10 ? "0" : ""}${m}`;
+  return usesAmPm(hass) ? `${h % 12 || 12}:${mm} ${h < 12 ? "AM" : "PM"}` : `${h}:${mm}`;
+}
+
+// Next sunrise and sunset from sun.sun, or undefined. After sunrise this is
+// tomorrow's sunrise, a minute or two off today's.
+function sunTimes(hass) {
+  const st = hass.states && hass.states["sun.sun"];
+  const a = (st && st.attributes) || {};
+  const up = Date.parse(a.next_rising);
+  const down = Date.parse(a.next_setting);
+  if (!isFinite(up) || !isFinite(down)) return undefined;
+  return { up: timeText(up, hass), down: timeText(down, hass) };
 }
 
 // ------------------------------------------------------------ free days
@@ -708,6 +742,8 @@ function nowBlock(hass, config, forecasts, now, t, lang) {
     loc: config.location || t.home,
     hi: isFinite(hi) ? deg(hi) : "",
     lo: isFinite(lo) ? deg(lo) : "",
+    clock: config.show_clock === true,
+    sun: config.show_clock === true ? sunTimes(hass) : undefined,
     hourly,
     daily: daily.filter((d) => d.t + 24 * HOUR > now),
   };
@@ -995,9 +1031,18 @@ const STYLE = `
   .now-temp { font-size: 34px; font-weight: 300; line-height: 1; color: var(--primary-text-color); }
   .now-cond { font-size: 14px; margin-top: 2px; color: var(--primary-text-color); }
   .now-meta { font-size: 12px; color: var(--secondary-text-color); margin-top: 2px; }
+  .now-top { display: flex; flex-wrap: wrap; align-items: baseline; }
+  .now-top .now-temp { margin-right: 10px; }
+  .now-top .hilo { font-size: 13px; white-space: nowrap; color: var(--primary-text-color); }
+  .now-top .lo { color: var(--secondary-text-color); margin-left: 6px; }
   .now-side { flex: none; margin-left: 8px; text-align: right; font-size: 13px; white-space: nowrap; color: var(--primary-text-color); }
   .now-side .loc { font-size: 12px; color: var(--secondary-text-color); margin-bottom: 4px; }
   .now-side .lo { color: var(--secondary-text-color); margin-left: 6px; }
+  .now-side.with-clock { align-self: flex-start; }
+  .clock { font-size: 34px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
+  .sun-times { display: flex; justify-content: flex-end; margin-top: 7px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+  .sun-time { display: flex; align-items: center; margin-left: 10px; }
+  .sun-time ha-icon { --mdc-icon-size: 17px; margin-right: 4px; color: var(--hw-sun); }
   .hours { display: flex; justify-content: space-between; margin: 12px -4px 4px; }
   .h { flex: 1 1 0; min-width: 0; text-align: center; font-size: 12px; color: var(--primary-text-color); }
   .h .t { color: var(--secondary-text-color); }
@@ -1043,7 +1088,10 @@ const STYLE = `
     .tile { min-width: 54px; height: 58px; font-size: 10px; padding: 0 2px; margin: 0 3px 6px; }
     .tile ha-icon { --mdc-icon-size: 26px; }
     .tile svg.own { width: 26px; height: 26px; }
-    .now-temp { font-size: 30px; }
+    .now-temp, .clock { font-size: 30px; }
+    .sun-times { flex-direction: column; align-items: flex-end; font-size: 12px; margin-top: 5px; }
+    .sun-time { margin: 1px 0 0; }
+    .sun-time ha-icon { --mdc-icon-size: 15px; }
     .now > ha-icon { --mdc-icon-size: 48px; }
   }
 `;
@@ -1124,16 +1172,26 @@ class HouseWeatherCard extends HTMLElement {
 
   connectedCallback() {
     this._connected = true;
-    if (this._hass && this._config) this._subscribe();
-    // The strip and the time windows move on without a state change
-    this._timer = setInterval(() => {
+    if (this._hass && this._config) {
+      this._subscribe();
+      this._safeUpdate();
+    }
+    this._schedule();
+  }
+
+  // The clock, the strip and the time windows move on without a state change:
+  // update right after every full minute
+  _schedule() {
+    clearTimeout(this._timer);
+    this._timer = setTimeout(() => {
       if (this._hass && this._config) this._safeUpdate();
-    }, 60000);
+      this._schedule();
+    }, 60000 - (Date.now() % 60000) + 50);
   }
 
   disconnectedCallback() {
     this._connected = false;
-    clearInterval(this._timer);
+    clearTimeout(this._timer);
     this._unsubscribe();
   }
 
@@ -1190,12 +1248,19 @@ class HouseWeatherCard extends HTMLElement {
   }
 
   _update() {
-    const data = model(this._hass, this._config, this._forecasts, Date.now());
+    const now = Date.now();
+    const data = model(this._hass, this._config, this._forecasts, now);
     const dark = !!(this._hass && this._hass.themes && this._hass.themes.darkMode);
     const sig = JSON.stringify([data, dark]);
-    if (sig === this._signature) return;
-    this._signature = sig;
-    this._render(data, dark);
+    if (sig !== this._signature) {
+      this._signature = sig;
+      this._render(data, dark);
+    }
+    // The time is not part of the signature: a new minute changes only this text
+    if (this._clock) {
+      const text = timeText(now, this._hass);
+      if (this._clock.textContent !== text) this._clock.textContent = text;
+    }
   }
 
   _moreInfo(entityId) {
@@ -1206,6 +1271,7 @@ class HouseWeatherCard extends HTMLElement {
   _shell(dark) {
     const root = this.shadowRoot;
     root.innerHTML = "";
+    this._clock = undefined;
     const style = el("style");
     style.textContent = STYLE;
     root.appendChild(style);
@@ -1224,6 +1290,11 @@ class HouseWeatherCard extends HTMLElement {
     card.appendChild(el("div", cls, text));
   }
 
+  _highLow(parent, n) {
+    if (n.hi) parent.appendChild(el("span", "hi", `↑ ${n.hi}`));
+    if (n.lo) parent.appendChild(el("span", "lo", `↓ ${n.lo}`));
+  }
+
   _render(data, dark) {
     const card = this._shell(dark);
     if (data.hint) {
@@ -1239,14 +1310,30 @@ class HouseWeatherCard extends HTMLElement {
       const now = card.appendChild(el("div", "now"));
       now.appendChild(icon(n.icon, n.cls));
       const main = now.appendChild(el("div", "now-main"));
-      main.appendChild(el("div", "now-temp", n.temp));
+      if (n.clock) {
+        const top = main.appendChild(el("div", "now-top"));
+        top.appendChild(el("div", "now-temp", n.temp));
+        if (n.hi || n.lo) this._highLow(top.appendChild(el("div", "hilo")), n);
+      } else {
+        main.appendChild(el("div", "now-temp", n.temp));
+      }
       main.appendChild(el("div", "now-cond", n.cond));
       if (n.meta) main.appendChild(el("div", "now-meta", n.meta));
-      if (n.loc || n.hi || n.lo) {
+      if (n.clock) {
+        const side = now.appendChild(el("div", "now-side with-clock"));
+        this._clock = side.appendChild(el("div", "clock"));
+        if (n.sun) {
+          const sun = side.appendChild(el("div", "sun-times"));
+          for (const s of [["mdi:weather-sunset-up", n.sun.up], ["mdi:weather-sunset-down", n.sun.down]]) {
+            const st = sun.appendChild(el("div", "sun-time"));
+            st.appendChild(icon(s[0]));
+            st.appendChild(el("span", "", s[1]));
+          }
+        }
+      } else if (n.loc || n.hi || n.lo) {
         const side = now.appendChild(el("div", "now-side"));
         if (n.loc) side.appendChild(el("div", "loc", n.loc));
-        if (n.hi) side.appendChild(el("span", "hi", `↑ ${n.hi}`));
-        if (n.lo) side.appendChild(el("span", "lo", `↓ ${n.lo}`));
+        this._highLow(side, n);
       }
       now.addEventListener("click", () => this._moreInfo(n.entity));
     }
@@ -1362,6 +1449,7 @@ class HouseWeatherCardEditor extends HTMLElement {
         name: "forecast",
         selector: { select: { mode: "dropdown", options: FORECAST_MODES.map((m) => ({ value: m, label: t[`forecast_${m}`] })) } },
       },
+      { name: "show_clock", selector: { boolean: {} } },
       { name: "show_advice", selector: { boolean: {} } },
       { type: "grid", name: "", schema: [{ name: "school_from", selector: time }, { name: "school_to", selector: time }] },
     ];
@@ -1410,6 +1498,7 @@ class HouseWeatherCardEditor extends HTMLElement {
     });
     if (data.free_day_state === undefined) data.free_day_state = DEFAULTS.free_day_state;
     if (data.show_advice === undefined) data.show_advice = true;
+    if (data.show_clock === undefined) data.show_clock = false;
     if (data.forecast === undefined) data.forecast = "hourly";
     list(this._config.kids).forEach((k, i) => {
       data[`kid${i}`] = { name: k.name, kid_location: k.location, kid_weather: k.weather_entity, from: k.from, to: k.to };
@@ -1442,6 +1531,7 @@ class HouseWeatherCardEditor extends HTMLElement {
     });
     if (config.free_day_state === DEFAULTS.free_day_state) delete config.free_day_state;
     if (config.show_advice !== false) delete config.show_advice;
+    if (config.show_clock !== true) delete config.show_clock;
     if (FORECAST_MODES.indexOf(config.forecast) <= 0) delete config.forecast;
     if (config.thresholds) {
       const th = {};
@@ -1493,6 +1583,7 @@ if (typeof module !== "undefined" && module && module.exports) {
     parseTime: parseTime,
     sentence: sentence,
     thresholdsOf: thresholdsOf,
+    timeText: timeText,
     wantedForecasts: wantedForecasts,
     windChill: windChill,
     STRINGS: STRINGS,

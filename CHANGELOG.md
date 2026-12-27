@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- `show_clock: true` (also a switch in the editor): the time in the top right
+  corner, the next sunrise and sunset from `sun.sun` below it. High and low
+  move beside the temperature. 12 or 24 hours as in the Home Assistant
+  profile. Default stays off.
+
+### Changed
+
+- The card updates right after every full minute instead of every 60 seconds
+  from loading, and at once when it comes back on screen.
+
 ## 0.5.0 - 2026-12-08
 
 ### Added
